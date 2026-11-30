@@ -78,7 +78,8 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 GITHUB_REPO = os.environ.get("GITHUB_REPO", "contrerasangelen/sala-situacional-zulia").strip()
 BACKUP_BRANCH = os.environ.get("BACKUP_BRANCH", "backup-db").strip()
 
-_backup_lock = threading.Lock()
+_backup_lock = threading.Lock()       # Solo protege variables de estado (instantáneo)
+_backup_run_lock = threading.Lock()   # Evita dos respaldos simultáneos (no bloquea guardados)
 _db_dirty = False
 _last_write_ts = 0.0
 _last_backup_ts = 0.0
@@ -158,7 +159,12 @@ def backup_db_to_github(reason="auto"):
     global _db_dirty, _last_backup_ts, _last_backup_at, _last_backup_error
     if not GITHUB_TOKEN:
         return {"ok": False, "error": "GITHUB_TOKEN no configurado"}
+    # Lock propio del respaldo: NO bloquea los guardados de los operadores mientras se sube a GitHub
+    if not _backup_run_lock.acquire(blocking=False):
+        return {"ok": False, "error": "Respaldo ya en curso"}
     with _backup_lock:
+        _db_dirty = False  # Se marca limpio al tomar la foto; nuevas llamadas lo vuelven a marcar
+    try:
         try:
             fd, tmp_db = tempfile.mkstemp(suffix=".db")
             os.close(fd)
@@ -214,16 +220,20 @@ def backup_db_to_github(reason="auto"):
             })
             _gh_api("PATCH", f"/repos/{GITHUB_REPO}/git/refs/heads/{BACKUP_BRANCH}", {"sha": commit["sha"], "force": True})
 
-            _db_dirty = False
-            _last_backup_ts = time.time()
-            _last_backup_at = now_str
-            _last_backup_error = None
+            with _backup_lock:
+                _last_backup_ts = time.time()
+                _last_backup_at = now_str
+                _last_backup_error = None
             print(f"[BACKUP] Guardado en {BACKUP_BRANCH} ({reason}) a las {now_str}")
             return {"ok": True, "updated_at": now_str, "reason": reason}
         except Exception as e:
-            _last_backup_error = str(e)
+            with _backup_lock:
+                _db_dirty = True
+                _last_backup_error = str(e)
             print("[BACKUP] Error guardando:", e)
             return {"ok": False, "error": str(e)}
+    finally:
+        _backup_run_lock.release()
 
 def _backup_worker():
     while True:
