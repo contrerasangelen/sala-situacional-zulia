@@ -586,9 +586,12 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                 COUNT(CASE WHEN c.estado_auditoria = 'PENDIENTE' OR (c.estado_auditoria = 'GESTIONADO' AND DATE(c.actualizado_en) = DATE('now', '-4 hours')) THEN 1 END) as tot_casos,
                 COUNT(DISTINCT CASE WHEN c.estado_auditoria = 'PENDIENTE' OR (c.estado_auditoria = 'GESTIONADO' AND DATE(c.actualizado_en) = DATE('now', '-4 hours')) THEN c.id_llamada END) as tot_clientes,
                 SUM(CASE WHEN c.estatus_llamada IS NOT NULL AND c.estatus_llamada != '' {sub_date} THEN 1 ELSE 0 END) as auditados,
-                SUM(CASE WHEN c.estatus_llamada IN ('ATENDIDO', 'ATENDIDO POR TERCEROS') {sub_date} THEN 1 ELSE 0 END) as atendidos,
-                SUM(CASE WHEN c.estatus_llamada IN ('SIN COMUNICACIÓN', 'SIN INFORMACION') {sub_date} THEN 1 ELSE 0 END) as sin_com,
+                SUM(CASE WHEN c.estatus_llamada IN ('ATENDIDO', 'ATENDIDO POR TERCEROS', 'ATENDIDO / CONSECUTIVO LINEA') {sub_date} THEN 1 ELSE 0 END) as atendidos,
+                SUM(CASE WHEN c.estatus_llamada IN ('SIN COMUNICACIÓN', 'SIN COMUNICACION', 'SIN INFORMACIÓN', 'SIN INFORMACION') {sub_date} THEN 1 ELSE 0 END) as sin_com,
                 SUM(CASE WHEN c.estatus_llamada = 'POR ATENDER' {sub_date} THEN 1 ELSE 0 END) as por_atender,
+                SUM(CASE WHEN c.estatus_llamada = 'DESESTIMAR' {sub_date} THEN 1 ELSE 0 END) as desestimar,
+                SUM(CASE WHEN c.estatus_llamada IN ('RECATEGORIZAR', 'RECATEGORIZADO (APROBADO)') {sub_date} THEN 1 ELSE 0 END) as recategorizar,
+                SUM(CASE WHEN c.estatus_llamada IS NOT NULL AND c.estatus_llamada != '' AND c.estatus_llamada NOT IN ('ATENDIDO', 'ATENDIDO POR TERCEROS', 'ATENDIDO / CONSECUTIVO LINEA', 'SIN COMUNICACIÓN', 'SIN COMUNICACION', 'SIN INFORMACIÓN', 'SIN INFORMACION', 'POR ATENDER', 'DESESTIMAR', 'RECATEGORIZAR', 'RECATEGORIZADO (APROBADO)') {sub_date} THEN 1 ELSE 0 END) as otros_estatus,
                 SUM(CASE WHEN c.requiere_campo = 'SI' {sub_date} THEN 1 ELSE 0 END) as campo,
                 SUM(CASE WHEN c.inconsistencia_flag = 1 {sub_date} THEN 1 ELSE 0 END) as inconsistencias,
                 SUM(CASE WHEN c.devuelto_flag = 1 THEN 1 ELSE 0 END) as devueltos
@@ -597,13 +600,14 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             {where_ops}
             GROUP BY o.id
             ORDER BY o.id
-            """, date_params * 6 if sub_date else ())
+            """, date_params * 9 if sub_date else ())
             
             rows = [dict(r) for r in cur.fetchall()]
             
             for r in rows:
                 t_c = r["tot_casos"] or 0
                 aud = r["auditados"] or 0
+                r["pendientes"] = max(0, t_c - aud)
                 r["pct_avance"] = round(aud / t_c * 100, 1) if t_c else 0
                 r["pct_efectividad"] = round((r["atendidos"] or 0) / aud * 100, 1) if aud else 0
                 
