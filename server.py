@@ -1594,18 +1594,24 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
 
             pestaña = f"OP{str(op_id).zfill(2)} - {nombre}"
 
-            cur.execute("""
-            UPDATE operadores 
-            SET nombre = ?, pestaña = ?, activo = ?
-            WHERE id = ?
-            """, (nombre, pestaña, activo, op_id))
+            try:
+                cur.execute("""
+                UPDATE operadores 
+                SET nombre = ?, pestaña = ?, activo = ?
+                WHERE id = ?
+                """, (nombre, pestaña, activo, op_id))
 
-            cur.execute("""
-            INSERT INTO logs (operador_id, tipo_accion, detalle)
-            VALUES (?, 'OPERADOR_MODIFICADO', ?)
-            """, (op_id, f"Supervisor actualizó nombre del Operador #{op_id} a '{nombre}' (Activo: {activo})"))
+                cur.execute("""
+                INSERT INTO logs (operador_id, tipo_accion, detalle)
+                VALUES (?, 'OPERADOR_MODIFICADO', ?)
+                """, (op_id, f"Supervisor actualizó nombre del Operador #{op_id} a '{nombre}' (Activo: {activo})"))
 
-            conn.commit()
+                conn.commit()
+            except sqlite3.IntegrityError:
+                conn.rollback()
+                conn.close()
+                self.send_json({"error": f"Ya existe un operador llamado '{nombre}'. Use un nombre distinto."}, 409)
+                return
             conn.close()
             self.send_json({"success": True, "operador_id": op_id, "nombre": nombre, "pestaña": pestaña, "activo": activo})
 
