@@ -13,6 +13,7 @@ import base64
 import tempfile
 import threading
 import time
+import gc
 from datetime import datetime, timedelta, timezone
 
 def get_vet_time():
@@ -20,6 +21,7 @@ def get_vet_time():
     return datetime.now(timezone.utc) - timedelta(hours=4)
 from collections import defaultdict
 import openpyxl
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
@@ -80,6 +82,7 @@ BACKUP_BRANCH = os.environ.get("BACKUP_BRANCH", "backup-db").strip()
 
 _backup_lock = threading.Lock()       # Solo protege variables de estado (instantáneo)
 _backup_run_lock = threading.Lock()   # Evita dos respaldos simultáneos (no bloquea guardados)
+_export_lock = threading.Lock()       # Evita dos exportaciones Excel pesadas simultáneas (protege RAM)
 _db_dirty = False
 _last_write_ts = 0.0
 _last_backup_ts = 0.0
@@ -204,7 +207,9 @@ def backup_db_to_github(reason="auto"):
 
             parent_commit = _gh_api("GET", f"/repos/{GITHUB_REPO}/git/commits/{parent_sha}")
             db_blob = _gh_api("POST", f"/repos/{GITHUB_REPO}/git/blobs", {"content": db_b64, "encoding": "base64"})
+            del db_b64
             meta_blob = _gh_api("POST", f"/repos/{GITHUB_REPO}/git/blobs", {"content": meta_b64, "encoding": "base64"})
+            del meta_b64
 
             tree = _gh_api("POST", f"/repos/{GITHUB_REPO}/git/trees", {
                 "base_tree": parent_commit["tree"]["sha"],
@@ -234,6 +239,7 @@ def backup_db_to_github(reason="auto"):
             return {"ok": False, "error": str(e)}
     finally:
         _backup_run_lock.release()
+        gc.collect()
 
 def _backup_worker():
     while True:
@@ -1083,75 +1089,89 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             conn.close()
             self.send_json(rows)
 
-        # Exportar Consolidado General (.xlsx) con descarga directa al navegador
+        # Exportar Consolidado General (.xlsx) en modo streaming write_only (bajo consumo de RAM)
         elif path == "/api/export_excel":
-            import io
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Casos y Auditoría"
-            ws.views.sheetView[0].showGridLines = True
+            tmp_xlsx = None
+            try:
+                with _export_lock:
+                    wb = openpyxl.Workbook(write_only=True)
+                    ws = wb.create_sheet(title="Casos y Auditoría")
 
-            cur.execute("""
-            SELECT c.*, o.nombre as operador_nombre
-            FROM casos c
-            JOIN operadores o ON c.operador_id = o.id
-            ORDER BY c.operador_id, c.id_llamada
-            """)
-            rows = cur.fetchall()
+                    headers = [
+                        "OPERADOR", "ESTADO_AUDITORIA", "ID_LLAMADA", "CASO_NRO", "MUNICIPIO", "PARROQUIA",
+                        "CEDULA", "DENUNCIANTE", "TELEFONO_1", "TELEFONO_2", "SECTOR", "DIRECCION",
+                        "POSTE_DETECTADO", "CODIGO_CASO", "FECHA_GENERADO", "CATEGORIA_HOMOLOGADA",
+                        "SUBCATEGORIA", "DESCRIPCION_REPORTE", "ESTATUS_LLAMADA", "¿ESTE_CASO_PERSISTE?",
+                        "REQUIERE_CAMPO", "FECHA_CONTACTO", "OBSERVACIONES", "POSTE_CONFIRMADO",
+                        "INCONSISTENCIA_ALERTA", "MOTIVO_INCONSISTENCIA", "CONSECUTIVO_LINEA"
+                    ]
+                    font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+                    fill_head = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
+                    align_head = Alignment(horizontal="center", vertical="center")
+                    header_cells = []
+                    for h in headers:
+                        cell = WriteOnlyCell(ws, value=h)
+                        cell.font = font_head
+                        cell.fill = fill_head
+                        cell.alignment = align_head
+                        header_cells.append(cell)
+                    ws.append(header_cells)
 
-            headers = [
-                "OPERADOR", "ESTADO_AUDITORIA", "ID_LLAMADA", "CASO_NRO", "MUNICIPIO", "PARROQUIA",
-                "CEDULA", "DENUNCIANTE", "TELEFONO_1", "TELEFONO_2", "SECTOR", "DIRECCION",
-                "POSTE_DETECTADO", "CODIGO_CASO", "FECHA_GENERADO", "CATEGORIA_HOMOLOGADA",
-                "SUBCATEGORIA", "DESCRIPCION_REPORTE", "ESTATUS_LLAMADA", "¿ESTE_CASO_PERSISTE?",
-                "REQUIERE_CAMPO", "FECHA_CONTACTO", "OBSERVACIONES", "POSTE_CONFIRMADO",
-                "INCONSISTENCIA_ALERTA", "MOTIVO_INCONSISTENCIA", "CONSECUTIVO_LINEA"
-            ]
-            ws.append(headers)
+                    cur.execute("""
+                    SELECT
+                        o.nombre, c.estado_auditoria, c.id_llamada, c.caso_nro,
+                        c.municipio, c.parroquia, c.cedula, c.denunciante, c.telefono_1,
+                        c.telefono_2, c.sector, c.direccion, c.poste_detectado, c.codigo_caso,
+                        c.fecha_generado, c.categoria_homologada, c.subcategoria, c.descripcion_reporte,
+                        c.estatus_llamada, c.persiste, c.requiere_campo, c.fecha_contacto,
+                        c.observaciones, c.poste_confirmado, c.inconsistencia_flag,
+                        c.inconsistencia_motivo, c.consecutivo_linea
+                    FROM casos c
+                    JOIN operadores o ON c.operador_id = o.id
+                    ORDER BY c.operador_id, c.id_llamada
+                    """)
+                    while True:
+                        batch = cur.fetchmany(500)
+                        if not batch:
+                            break
+                        for r in batch:
+                            ws.append([
+                                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+                                r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16], r[17],
+                                r[18], r[19], r[20], r[21], r[22], r[23],
+                                "SÍ" if r[24] else "NO", r[25], "SÍ" if r[26] else "NO"
+                            ])
 
-            font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-            fill_head = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
-            for c_i in range(1, len(headers) + 1):
-                c = ws.cell(row=1, column=c_i)
-                c.font = font_head
-                c.fill = fill_head
-                c.alignment = Alignment(horizontal="center", vertical="center")
+                    conn.close()
+                    fd, tmp_xlsx = tempfile.mkstemp(suffix=".xlsx")
+                    os.close(fd)
+                    wb.save(tmp_xlsx)
+                    wb.close()
 
-            for r in rows:
-                ws.append([
-                    r["operador_nombre"], r["estado_auditoria"], r["id_llamada"], r["caso_nro"],
-                    r["municipio"], r["parroquia"], r["cedula"], r["denunciante"], r["telefono_1"],
-                    r["telefono_2"], r["sector"], r["direccion"], r["poste_detectado"], r["codigo_caso"],
-                    r["fecha_generado"], r["categoria_homologada"], r["subcategoria"], r["descripcion_reporte"],
-                    r["estatus_llamada"], r["persiste"], r["requiere_campo"], r["fecha_contacto"],
-                    r["observaciones"], r["poste_confirmado"], "SÍ" if r["inconsistencia_flag"] else "NO",
-                    r["inconsistencia_motivo"], "SÍ" if r["consecutivo_linea"] else "NO"
-                ])
-
-            for col in ws.columns:
-                max_len = max(len(str(cell.value or '')) for cell in col)
-                col_letter = get_column_letter(col[0].column)
-                ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 60)
-
-            conn.close()
-
-            buf = io.BytesIO()
-            wb.save(buf)
-            buf.seek(0)
-            data_bytes = buf.getvalue()
-            wb.close()
-
-            fecha_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"CONSOLIDADO_SALA_SITUACIONAL_{fecha_tag}.xlsx"
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
-            self.send_header('Content-Length', str(len(data_bytes)))
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-            self.end_headers()
-            self.wfile.write(data_bytes)
-            return
+                file_size = os.path.getsize(tmp_xlsx)
+                fecha_tag = get_vet_time().strftime("%Y%m%d_%H%M%S")
+                filename = f"CONSOLIDADO_SALA_SITUACIONAL_{fecha_tag}.xlsx"
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+                self.send_header('Content-Length', str(file_size))
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+                self.end_headers()
+                with open(tmp_xlsx, "rb") as f_xlsx:
+                    while True:
+                        chunk = f_xlsx.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+            finally:
+                if tmp_xlsx and os.path.exists(tmp_xlsx):
+                    try:
+                        os.remove(tmp_xlsx)
+                    except Exception:
+                        pass
+                gc.collect()
 
         # 11. Exportar Casos para Recategorizar (.xlsx)
         elif path == "/api/export_recategorizacion":
@@ -2036,59 +2056,62 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                 conn.close()
                 self.send_json({"error": f"Error procesando archivo: {str(e)}"}, 500)
 
-        # Exportar Excel general
+        # Exportar Excel general (write_only streaming para bajo consumo de RAM)
         elif path == "/api/export_excel":
             out_file = os.path.join(WORKSPACE_DIR, "CONSOLIDADO_SALA_SITUACIONAL_EN_VIVO.xlsx")
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Casos y Auditoría"
-            ws.views.sheetView[0].showGridLines = True
+            with _export_lock:
+                wb = openpyxl.Workbook(write_only=True)
+                ws = wb.create_sheet(title="Casos y Auditoría")
 
-            cur.execute("""
-            SELECT c.*, o.nombre as operador_nombre
-            FROM casos c
-            JOIN operadores o ON c.operador_id = o.id
-            ORDER BY c.operador_id, c.id_llamada
-            """)
-            rows = cur.fetchall()
+                headers = [
+                    "OPERADOR", "ESTADO_AUDITORIA", "ID_LLAMADA", "CASO_NRO", "MUNICIPIO", "PARROQUIA",
+                    "CEDULA", "DENUNCIANTE", "TELEFONO_1", "TELEFONO_2", "SECTOR", "DIRECCION",
+                    "POSTE_DETECTADO", "CODIGO_CASO", "FECHA_GENERADO", "CATEGORIA_HOMOLOGADA",
+                    "SUBCATEGORIA", "DESCRIPCION_REPORTE", "ESTATUS_LLAMADA", "¿ESTE_CASO_PERSISTE?",
+                    "REQUIERE_CAMPO", "FECHA_CONTACTO", "OBSERVACIONES", "POSTE_CONFIRMADO",
+                    "INCONSISTENCIA_ALERTA", "MOTIVO_INCONSISTENCIA"
+                ]
+                font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+                fill_head = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
+                align_head = Alignment(horizontal="center", vertical="center")
+                header_cells = []
+                for h in headers:
+                    cell = WriteOnlyCell(ws, value=h)
+                    cell.font = font_head
+                    cell.fill = fill_head
+                    cell.alignment = align_head
+                    header_cells.append(cell)
+                ws.append(header_cells)
 
-            headers = [
-                "OPERADOR", "ESTADO_AUDITORIA", "ID_LLAMADA", "CASO_NRO", "MUNICIPIO", "PARROQUIA",
-                "CEDULA", "DENUNCIANTE", "TELEFONO_1", "TELEFONO_2", "SECTOR", "DIRECCION",
-                "POSTE_DETECTADO", "CODIGO_CASO", "FECHA_GENERADO", "CATEGORIA_HOMOLOGADA",
-                "SUBCATEGORIA", "DESCRIPCION_REPORTE", "ESTATUS_LLAMADA", "¿ESTE_CASO_PERSISTE?",
-                "REQUIERE_CAMPO", "FECHA_CONTACTO", "OBSERVACIONES", "POSTE_CONFIRMADO",
-                "INCONSISTENCIA_ALERTA", "MOTIVO_INCONSISTENCIA"
-            ]
-            ws.append(headers)
+                cur.execute("""
+                SELECT
+                    o.nombre, c.estado_auditoria, c.id_llamada, c.caso_nro,
+                    c.municipio, c.parroquia, c.cedula, c.denunciante, c.telefono_1,
+                    c.telefono_2, c.sector, c.direccion, c.poste_detectado, c.codigo_caso,
+                    c.fecha_generado, c.categoria_homologada, c.subcategoria, c.descripcion_reporte,
+                    c.estatus_llamada, c.persiste, c.requiere_campo, c.fecha_contacto,
+                    c.observaciones, c.poste_confirmado, c.inconsistencia_flag,
+                    c.inconsistencia_motivo
+                FROM casos c
+                JOIN operadores o ON c.operador_id = o.id
+                ORDER BY c.operador_id, c.id_llamada
+                """)
+                while True:
+                    batch = cur.fetchmany(500)
+                    if not batch:
+                        break
+                    for r in batch:
+                        ws.append([
+                            r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+                            r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16], r[17],
+                            r[18], r[19], r[20], r[21], r[22], r[23],
+                            "SÍ" if r[24] else "NO", r[25]
+                        ])
 
-            font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-            fill_head = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
-            for c_i in range(1, len(headers) + 1):
-                c = ws.cell(row=1, column=c_i)
-                c.font = font_head
-                c.fill = fill_head
-                c.alignment = Alignment(horizontal="center", vertical="center")
-
-            for r in rows:
-                ws.append([
-                    r["operador_nombre"], r["estado_auditoria"], r["id_llamada"], r["caso_nro"],
-                    r["municipio"], r["parroquia"], r["cedula"], r["denunciante"], r["telefono_1"],
-                    r["telefono_2"], r["sector"], r["direccion"], r["poste_detectado"], r["codigo_caso"],
-                    r["fecha_generado"], r["categoria_homologada"], r["subcategoria"], r["descripcion_reporte"],
-                    r["estatus_llamada"], r["persiste"], r["requiere_campo"], r["fecha_contacto"],
-                    r["observaciones"], r["poste_confirmado"], "SÍ" if r["inconsistencia_flag"] else "NO",
-                    r["inconsistencia_motivo"]
-                ])
-
-            for col in ws.columns:
-                max_len = max(len(str(cell.value or '')) for cell in col)
-                col_letter = get_column_letter(col[0].column)
-                ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
-
-            wb.save(out_file)
-            wb.close()
-            conn.close()
+                wb.save(out_file)
+                wb.close()
+                conn.close()
+            gc.collect()
             self.send_json({"success": True, "file": out_file})
 
         else:
