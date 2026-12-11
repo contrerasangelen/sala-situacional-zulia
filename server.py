@@ -243,7 +243,7 @@ def backup_db_to_github(reason="auto"):
 
 def _backup_worker():
     while True:
-        time.sleep(60)
+        time.sleep(30)
         if not GITHUB_TOKEN:
             continue
         with _backup_lock:
@@ -251,9 +251,9 @@ def _backup_worker():
             since_write = time.time() - _last_write_ts
             since_backup = time.time() - _last_backup_ts
         if dirty:
-            if since_write >= 300:
+            if since_write >= 180:
                 backup_db_to_github(reason="idle")
-            elif since_backup >= 900:
+            elif since_backup >= 300:
                 backup_db_to_github(reason="periodic")
 
 restore_db_from_github_if_newer()
@@ -1173,82 +1173,92 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                         pass
                 gc.collect()
 
-        # 11. Exportar Casos para Recategorizar (.xlsx)
+        # 11. Exportar Casos para Recategorizar (.xlsx) en modo streaming write_only
         elif path == "/api/export_recategorizacion":
-            out_file = os.path.join(WORKSPACE_DIR, "INFORME_CASOS_PARA_RECATEGORIZAR.xlsx")
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Casos para Recategorizar"
-            ws.views.sheetView[0].showGridLines = True
+            tmp_xlsx = None
+            try:
+                with _export_lock:
+                    wb = openpyxl.Workbook(write_only=True)
+                    ws = wb.create_sheet(title="Casos para Recategorizar")
 
-            cur.execute("""
-            SELECT c.*, o.nombre as operador_nombre
-            FROM casos c
-            JOIN operadores o ON c.operador_id = o.id
-            WHERE (c.estatus_llamada = 'RECATEGORIZAR' OR c.inconsistencia_flag = 1)
-              AND (c.inconsistencia_aprobada = 0 OR c.inconsistencia_aprobada IS NULL)
-              AND COALESCE(c.estatus_llamada, '') != 'RECATEGORIZADO (APROBADO)'
-            ORDER BY c.actualizado_en DESC, c.municipio, c.parroquia
-            """)
-            rows = cur.fetchall()
+                    headers = [
+                        "CODIGO CASO", "FECHA ENVIO / AUDITORIA", "DIAS EN BANDEJA", "OPERADOR QUE AUDITO", "CEDULA", "DENUNCIANTE", "TELEFONO",
+                        "MUNICIPIO", "PARROQUIA", "DIRECCION", "POSTE", "CATEGORIA ORIGINAL",
+                        "ESTATUS MARCADO", "¿PERSISTE?", "¿REQUIERE CAMPO?", "OBSERVACIONES / TESTIMONIO",
+                        "MOTIVO INCONSISTENCIA DETECTADA"
+                    ]
+                    font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+                    fill_head = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
+                    align_head = Alignment(horizontal="center", vertical="center")
+                    header_cells = []
+                    for h in headers:
+                        cell = WriteOnlyCell(ws, value=h)
+                        cell.font = font_head
+                        cell.fill = fill_head
+                        cell.alignment = align_head
+                        header_cells.append(cell)
+                    ws.append(header_cells)
 
-            headers = [
-                "CODIGO CASO", "FECHA ENVIO / AUDITORIA", "DIAS EN BANDEJA", "OPERADOR QUE AUDITO", "CEDULA", "DENUNCIANTE", "TELEFONO",
-                "MUNICIPIO", "PARROQUIA", "DIRECCION", "POSTE", "CATEGORIA ORIGINAL",
-                "ESTATUS MARCADO", "¿PERSISTE?", "¿REQUIERE CAMPO?", "OBSERVACIONES / TESTIMONIO",
-                "MOTIVO INCONSISTENCIA DETECTADA"
-            ]
-            ws.append(headers)
+                    cur.execute("""
+                    SELECT c.*, o.nombre as operador_nombre
+                    FROM casos c
+                    JOIN operadores o ON c.operador_id = o.id
+                    WHERE (c.estatus_llamada = 'RECATEGORIZAR' OR c.inconsistencia_flag = 1)
+                      AND (c.inconsistencia_aprobada = 0 OR c.inconsistencia_aprobada IS NULL)
+                      AND COALESCE(c.estatus_llamada, '') != 'RECATEGORIZADO (APROBADO)'
+                    ORDER BY c.actualizado_en DESC, c.municipio, c.parroquia
+                    """)
+                    hoy_dt = get_vet_time().date()
+                    while True:
+                        batch = cur.fetchmany(500)
+                        if not batch:
+                            break
+                        for r in batch:
+                            f_env = r["fecha_contacto"] or (str(r["actualizado_en"])[:10] if r["actualizado_en"] else "")
+                            dias_b = ""
+                            if f_env and len(f_env) >= 10:
+                                try:
+                                    d_env = datetime.strptime(f_env[:10], "%Y-%m-%d").date()
+                                    dias_b = max(0, (hoy_dt - d_env).days)
+                                except Exception:
+                                    pass
+                            ws.append([
+                                r["codigo_caso"], f_env, dias_b, r["operador_nombre"], r["cedula"], r["denunciante"], r["telefono_1"],
+                                r["municipio"], r["parroquia"], r["direccion"], r["poste_confirmado"] or r["poste_detectado"],
+                                r["categoria_homologada"], r["estatus_llamada"], r["persiste"], r["requiere_campo"],
+                                r["observaciones"], r["inconsistencia_motivo"]
+                            ])
 
-            font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-            fill_head = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
-            for c_i in range(1, len(headers) + 1):
-                c = ws.cell(row=1, column=c_i)
-                c.font = font_head
-                c.fill = fill_head
-                c.alignment = Alignment(horizontal="center", vertical="center")
+                    conn.close()
+                    fd, tmp_xlsx = tempfile.mkstemp(suffix=".xlsx")
+                    os.close(fd)
+                    wb.save(tmp_xlsx)
+                    wb.close()
 
-            hoy_dt = get_vet_time().date()
-            for r in rows:
-                f_env = r["fecha_contacto"] or (str(r["actualizado_en"])[:10] if r["actualizado_en"] else "")
-                dias_b = ""
-                if f_env and len(f_env) >= 10:
+                file_size = os.path.getsize(tmp_xlsx)
+                fecha_tag = get_vet_time().strftime("%Y%m%d_%H%M%S")
+                filename = f"CASOS_PARA_RECATEGORIZAR_{fecha_tag}.xlsx"
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+                self.send_header('Content-Length', str(file_size))
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+                self.end_headers()
+                with open(tmp_xlsx, "rb") as f_xlsx:
+                    while True:
+                        chunk = f_xlsx.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+            finally:
+                if tmp_xlsx and os.path.exists(tmp_xlsx):
                     try:
-                        d_env = datetime.strptime(f_env[:10], "%Y-%m-%d").date()
-                        dias_b = max(0, (hoy_dt - d_env).days)
+                        os.remove(tmp_xlsx)
                     except Exception:
                         pass
-                ws.append([
-                    r["codigo_caso"], f_env, dias_b, r["operador_nombre"], r["cedula"], r["denunciante"], r["telefono_1"],
-                    r["municipio"], r["parroquia"], r["direccion"], r["poste_confirmado"] or r["poste_detectado"],
-                    r["categoria_homologada"], r["estatus_llamada"], r["persiste"], r["requiere_campo"],
-                    r["observaciones"], r["inconsistencia_motivo"]
-                ])
-
-            for col in ws.columns:
-                max_len = max(len(str(cell.value or '')) for cell in col)
-                col_letter = get_column_letter(col[0].column)
-                ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
-
-            import io
-            buf = io.BytesIO()
-            wb.save(buf)
-            buf.seek(0)
-            data_bytes = buf.getvalue()
-            wb.close()
-            conn.close()
-
-            fecha_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"CASOS_PARA_RECATEGORIZAR_{fecha_tag}.xlsx"
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
-            self.send_header('Content-Length', str(len(data_bytes)))
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-            self.end_headers()
-            self.wfile.write(data_bytes)
-            return
+                gc.collect()
 
         # 12. Listar Casos Desestimados para Supervisor
         elif path == "/api/supervisor/desestimados":
@@ -1265,72 +1275,82 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             conn.close()
             self.send_json(rows)
 
-        # 13. Exportar Casos Desestimados a Excel (.xlsx)
+        # 13. Exportar Casos Desestimados a Excel (.xlsx) en modo streaming write_only
         elif path == "/api/export_desestimados":
-            out_file = os.path.join(WORKSPACE_DIR, "INFORME_CASOS_DESESTIMADOS.xlsx")
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Casos Desestimados"
-            ws.views.sheetView[0].showGridLines = True
+            tmp_xlsx = None
+            try:
+                with _export_lock:
+                    wb = openpyxl.Workbook(write_only=True)
+                    ws = wb.create_sheet(title="Casos Desestimados")
 
-            cur.execute("""
-            SELECT c.*, o.nombre as operador_nombre
-            FROM casos c
-            JOIN operadores o ON c.operador_id = o.id
-            WHERE c.estatus_llamada = 'DESESTIMAR' OR c.persiste = 'DESESTIMAR'
-            ORDER BY c.actualizado_en DESC, c.municipio, c.parroquia
-            """)
-            rows = cur.fetchall()
+                    headers = [
+                        "CODIGO CASO", "OPERADOR QUE DESESTIMO", "FECHA CONTACTO", "CEDULA", "DENUNCIANTE",
+                        "TELEFONO 1", "TELEFONO 2", "MUNICIPIO", "PARROQUIA", "DIRECCION",
+                        "POSTE", "CATEGORIA ORIGINAL", "SUBCATEGORIA", "DESCRIPCION ORIGINAL",
+                        "ESTATUS", "¿PERSISTE?", "OBSERVACIONES / MOTIVO DESESTIMACION", "FECHA ACTUALIZADO"
+                    ]
+                    font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+                    fill_head = PatternFill(start_color="991B1B", end_color="991B1B", fill_type="solid")
+                    align_head = Alignment(horizontal="center", vertical="center")
+                    header_cells = []
+                    for h in headers:
+                        cell = WriteOnlyCell(ws, value=h)
+                        cell.font = font_head
+                        cell.fill = fill_head
+                        cell.alignment = align_head
+                        header_cells.append(cell)
+                    ws.append(header_cells)
 
-            headers = [
-                "CODIGO CASO", "OPERADOR QUE DESESTIMO", "FECHA CONTACTO", "CEDULA", "DENUNCIANTE",
-                "TELEFONO 1", "TELEFONO 2", "MUNICIPIO", "PARROQUIA", "DIRECCION",
-                "POSTE", "CATEGORIA ORIGINAL", "SUBCATEGORIA", "DESCRIPCION ORIGINAL",
-                "ESTATUS", "¿PERSISTE?", "OBSERVACIONES / MOTIVO DESESTIMACION", "FECHA ACTUALIZADO"
-            ]
-            ws.append(headers)
+                    cur.execute("""
+                    SELECT c.*, o.nombre as operador_nombre
+                    FROM casos c
+                    JOIN operadores o ON c.operador_id = o.id
+                    WHERE c.estatus_llamada = 'DESESTIMAR' OR c.persiste = 'DESESTIMAR'
+                    ORDER BY c.actualizado_en DESC, c.municipio, c.parroquia
+                    """)
+                    while True:
+                        batch = cur.fetchmany(500)
+                        if not batch:
+                            break
+                        for r in batch:
+                            ws.append([
+                                r["codigo_caso"], r["operador_nombre"], r["fecha_contacto"], r["cedula"], r["denunciante"],
+                                r["telefono_1"], r["telefono_2"], r["municipio"], r["parroquia"], r["direccion"],
+                                r["poste_confirmado"] or r["poste_detectado"], r["categoria_homologada"], r["subcategoria"],
+                                r["descripcion_reporte"], r["estatus_llamada"], r["persiste"], r["observaciones"],
+                                r["actualizado_en"]
+                            ])
 
-            font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-            fill_head = PatternFill(start_color="991B1B", end_color="991B1B", fill_type="solid")
-            for c_i in range(1, len(headers) + 1):
-                c = ws.cell(row=1, column=c_i)
-                c.font = font_head
-                c.fill = fill_head
-                c.alignment = Alignment(horizontal="center", vertical="center")
+                    conn.close()
+                    fd, tmp_xlsx = tempfile.mkstemp(suffix=".xlsx")
+                    os.close(fd)
+                    wb.save(tmp_xlsx)
+                    wb.close()
 
-            for r in rows:
-                ws.append([
-                    r["codigo_caso"], r["operador_nombre"], r["fecha_contacto"], r["cedula"], r["denunciante"],
-                    r["telefono_1"], r["telefono_2"], r["municipio"], r["parroquia"], r["direccion"],
-                    r["poste_confirmado"] or r["poste_detectado"], r["categoria_homologada"], r["subcategoria"],
-                    r["descripcion_reporte"], r["estatus_llamada"], r["persiste"], r["observaciones"],
-                    r["actualizado_en"]
-                ])
-
-            for col in ws.columns:
-                max_len = max(len(str(cell.value or '')) for cell in col)
-                col_letter = get_column_letter(col[0].column)
-                ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
-
-            import io
-            buf = io.BytesIO()
-            wb.save(buf)
-            buf.seek(0)
-            data_bytes = buf.getvalue()
-            wb.close()
-            conn.close()
-
-            fecha_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"CASOS_PARA_RECATEGORIZAR_{fecha_tag}.xlsx"
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
-            self.send_header('Content-Length', str(len(data_bytes)))
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-            self.end_headers()
-            self.wfile.write(data_bytes)
-            return
+                file_size = os.path.getsize(tmp_xlsx)
+                fecha_tag = get_vet_time().strftime("%Y%m%d_%H%M%S")
+                filename = f"CASOS_DESESTIMADOS_{fecha_tag}.xlsx"
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+                self.send_header('Content-Length', str(file_size))
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+                self.end_headers()
+                with open(tmp_xlsx, "rb") as f_xlsx:
+                    while True:
+                        chunk = f_xlsx.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+            finally:
+                if tmp_xlsx and os.path.exists(tmp_xlsx):
+                    try:
+                        os.remove(tmp_xlsx)
+                    except Exception:
+                        pass
+                gc.collect()
 
         else:
             conn.close()
