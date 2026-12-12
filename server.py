@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import gc
+import gzip
 from datetime import datetime, timedelta, timezone
 
 def get_vet_time():
@@ -133,7 +134,8 @@ def restore_db_from_github_if_newer():
         commit = _gh_api("GET", f"/repos/{GITHUB_REPO}/git/commits/{commit_sha}")
         tree = _gh_api("GET", f"/repos/{GITHUB_REPO}/git/trees/{commit['tree']['sha']}")
         entries = {e["path"]: e["sha"] for e in tree.get("tree", [])}
-        if "sala_situacional.db" not in entries or "backup_meta.json" not in entries:
+        db_entry_name = "sala_situacional.db.gz" if "sala_situacional.db.gz" in entries else ("sala_situacional.db" if "sala_situacional.db" in entries else None)
+        if not db_entry_name or "backup_meta.json" not in entries:
             return
         meta_blob = _gh_api("GET", f"/repos/{GITHUB_REPO}/git/blobs/{entries['backup_meta.json']}")
         meta = json.loads(base64.b64decode(meta_blob["content"]).decode("utf-8"))
@@ -142,14 +144,26 @@ def restore_db_from_github_if_newer():
         local_gest, local_max = _local_db_signature()
 
         if remote_max.startswith("20") and (remote_max > local_max or (remote_max == local_max and remote_gest > local_gest)):
-            db_blob = _gh_api("GET", f"/repos/{GITHUB_REPO}/git/blobs/{entries['sala_situacional.db']}")
+            db_blob = _gh_api("GET", f"/repos/{GITHUB_REPO}/git/blobs/{entries[db_entry_name]}")
             raw_bytes = base64.b64decode(db_blob["content"])
+            del db_blob
+            if db_entry_name.endswith(".gz"):
+                raw_bytes = gzip.decompress(raw_bytes)
             tmp_path = DB_PATH + ".restore_tmp"
             with open(tmp_path, "wb") as f:
                 f.write(raw_bytes)
+            del raw_bytes
+            for suffix in ("-wal", "-shm"):
+                p_extra = DB_PATH + suffix
+                if os.path.exists(p_extra):
+                    try:
+                        os.remove(p_extra)
+                    except Exception:
+                        pass
             os.replace(tmp_path, DB_PATH)
             _last_backup_at = meta.get("updated_at")
-            print(f"[BACKUP] Restaurada BD desde {BACKUP_BRANCH} ({_last_backup_at}, {remote_gest} gestionados)")
+            gc.collect()
+            print(f"[BACKUP] Restaurada BD desde {BACKUP_BRANCH}/{db_entry_name} ({_last_backup_at}, {remote_gest} gestionados)")
     except urllib.error.HTTPError as e:
         if e.code != 404:
             _last_backup_error = f"Restore HTTP {e.code}"
@@ -171,15 +185,36 @@ def backup_db_to_github(reason="auto"):
         try:
             fd, tmp_db = tempfile.mkstemp(suffix=".db")
             os.close(fd)
-            src = sqlite3.connect(DB_PATH)
-            dst = sqlite3.connect(tmp_db)
-            src.backup(dst)
-            dst.close()
-            src.close()
+            fd_gz, tmp_gz = tempfile.mkstemp(suffix=".db.gz")
+            os.close(fd_gz)
+            try:
+                src = sqlite3.connect(DB_PATH, timeout=30.0)
+                dst = sqlite3.connect(tmp_db)
+                src.backup(dst)
+                dst.close()
+                src.close()
 
-            with open(tmp_db, "rb") as f:
-                db_b64 = base64.b64encode(f.read()).decode("ascii")
-            os.remove(tmp_db)
+                with open(tmp_db, "rb") as f_in, gzip.open(tmp_gz, "wb", compresslevel=6) as f_out:
+                    while True:
+                        chunk = f_in.read(65536)
+                        if not chunk:
+                            break
+                        f_out.write(chunk)
+                os.remove(tmp_db)
+                tmp_db = None
+
+                gz_size = os.path.getsize(tmp_gz)
+                with open(tmp_gz, "rb") as f:
+                    db_b64 = base64.b64encode(f.read()).decode("ascii")
+                os.remove(tmp_gz)
+                tmp_gz = None
+            finally:
+                for p_tmp in (tmp_db, tmp_gz):
+                    if p_tmp and os.path.exists(p_tmp):
+                        try:
+                            os.remove(p_tmp)
+                        except Exception:
+                            pass
 
             gest, max_act = _local_db_signature()
             now_str = get_vet_time().strftime("%Y-%m-%d %H:%M:%S")
@@ -187,7 +222,10 @@ def backup_db_to_github(reason="auto"):
                 "updated_at": now_str,
                 "gestionados": gest,
                 "max_actualizado": max_act,
-                "reason": reason
+                "reason": reason,
+                "compressed": True,
+                "db_file": "sala_situacional.db.gz",
+                "size_gz_bytes": gz_size
             }).encode("utf-8")
             meta_b64 = base64.b64encode(meta_bytes).decode("ascii")
 
@@ -214,7 +252,7 @@ def backup_db_to_github(reason="auto"):
             tree = _gh_api("POST", f"/repos/{GITHUB_REPO}/git/trees", {
                 "base_tree": parent_commit["tree"]["sha"],
                 "tree": [
-                    {"path": "sala_situacional.db", "mode": "100644", "type": "blob", "sha": db_blob["sha"]},
+                    {"path": "sala_situacional.db.gz", "mode": "100644", "type": "blob", "sha": db_blob["sha"]},
                     {"path": "backup_meta.json", "mode": "100644", "type": "blob", "sha": meta_blob["sha"]},
                 ]
             })
@@ -243,7 +281,7 @@ def backup_db_to_github(reason="auto"):
 
 def _backup_worker():
     while True:
-        time.sleep(30)
+        time.sleep(15)
         if not GITHUB_TOKEN:
             continue
         with _backup_lock:
@@ -251,9 +289,9 @@ def _backup_worker():
             since_write = time.time() - _last_write_ts
             since_backup = time.time() - _last_backup_ts
         if dirty:
-            if since_write >= 180:
+            if since_write >= 30:
                 backup_db_to_github(reason="idle")
-            elif since_backup >= 300:
+            elif since_backup >= 60:
                 backup_db_to_github(reason="periodic")
 
 restore_db_from_github_if_newer()
@@ -881,11 +919,10 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json({"valido": valido, "ubt": ubt_encontrada, "medidor": medidor_encontrado})
             return
 
-        # Exportar Consecutivos en Línea a Excel (Descarga directa y marca impresos)
+        # Exportar Consecutivos en Línea a Excel (write_only streaming para bajo consumo de RAM)
         elif path == "/api/export_consecutivos_linea":
-            import io
             tipo = query.get("tipo", ["aprobados"])[0]
-            now_dt = datetime.now()
+            now_dt = get_vet_time()
             fecha_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
             fecha_tag = now_dt.strftime("%Y%m%d_%H%M%S")
 
@@ -900,135 +937,152 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             elif tipo == "todos":
                 pass
 
-            cur.execute(f"""
-            SELECT c.*, o.nombre as operador_nombre
-            FROM casos c
-            LEFT JOIN operadores o ON c.operador_id = o.id
-            {where_sql}
-            ORDER BY c.actualizado_en DESC, c.municipio, c.parroquia
-            """)
-            rows = cur.fetchall()
-
-            # Protección: Si no hay casos, responder con aviso amigable para no descargar un archivo vacío
-            if len(rows) == 0:
-                conn.close()
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.end_headers()
-                html_err = f"""
-                <!DOCTYPE html>
-                <html lang="es">
-                <head>
-                    <meta charset="utf-8">
-                    <title>Sin Casos para Descargar</title>
-                    <style>
-                        body {{ font-family: system-ui, -apple-system, sans-serif; background: #0b1329; color: #f8fafc; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }}
-                        .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 20px; padding: 40px 30px; max-width: 500px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }}
-                        h2 {{ color: #f59e0b; margin: 15px 0 10px; font-size: 22px; }}
-                        p {{ color: #94a3b8; font-size: 14px; line-height: 1.6; }}
-                        .btn {{ background: #f59e0b; color: #020617; font-weight: 800; border: none; padding: 12px 24px; border-radius: 12px; cursor: pointer; margin-top: 20px; font-size: 13px; }}
-                        .btn:hover {{ background: #fbbf24; }}
-                    </style>
-                </head>
-                <body>
-                    <div class="card">
-                        <div style="font-size: 48px;">⚠️</div>
-                        <h2>No Hay Casos para Descargar</h2>
-                        <p>
-                            No se encontraron casos en estado <b>APROBADO</b> pendientes de descarga ({tipo}).<br><br>
-                            Recuerda ingresar a la pestaña <b>Consecutivos</b> en el panel de Supervisor y presionar el botón <b>✅ Aceptar</b> en los casos verificados antes de generar el reporte.
-                        </p>
-                        <button class="btn" onclick="window.close()">ENTENDIDO - CERRAR</button>
-                    </div>
-                </body>
-                </html>
-                """
-                self.wfile.write(html_err.encode("utf-8"))
-                return
-
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "Consecutivos Campo"
-            ws.views.sheetView[0].showGridLines = True
-
-            headers = [
-                "N°", "ID_CASO", "CÓDIGO CASO", "OPERADOR", "MUNICIPIO", "PARROQUIA",
-                "SECTOR", "DIRECCIÓN", "POSTE CONFIRMADO", "POSTE DETECTADO", "N° MEDIDOR",
-                "DENUNCIANTE", "CÉDULA", "TELÉFONO 1", "TELÉFONO 2",
-                "ESTATUS LLAMADA", "¿PERSISTE?", "REQUIERE CAMPO", "FECHA CONTACTO",
-                "CATEGORÍA", "OBSERVACIÓN DETALLADA / NOVEDAD", "FECHA DESPACHO"
-            ]
-            ws.append(headers)
-
-            font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-            fill_head = PatternFill(start_color="D97706", end_color="D97706", fill_type="solid")
-            for c_i in range(1, len(headers) + 1):
-                c = ws.cell(row=1, column=c_i)
-                c.font = font_head
-                c.fill = fill_head
-                c.alignment = Alignment(horizontal="center", vertical="center")
-
-            case_ids_to_mark = []
-            for idx, r in enumerate(rows, start=1):
-                case_ids_to_mark.append(r["id"])
-                ws.append([
-                    idx,
-                    r["id"],
-                    r["codigo_caso"],
-                    r["operador_nombre"],
-                    r["municipio"],
-                    r["parroquia"],
-                    r["sector"],
-                    r["direccion"],
-                    r["poste_confirmado"] or "",
-                    r["poste_detectado"] or "",
-                    r["numero_medidor"] or "",
-                    r["denunciante"],
-                    r["cedula"],
-                    r["telefono_1"],
-                    r["telefono_2"],
-                    r["estatus_llamada"],
-                    r["persiste"],
-                    r["requiere_campo"],
-                    r["fecha_contacto"],
-                    r["categoria_homologada"],
-                    r["observaciones"],
-                    r["consecutivo_fecha_impresion"] or fecha_str
-                ])
-
-            for col in ws.columns:
-                max_len = max(len(str(cell.value or '')) for cell in col)
-                col_letter = get_column_letter(col[0].column)
-                ws.column_dimensions[col_letter].width = min(max(max_len + 3, 11), 60)
-
-            if tipo in ["pendientes", "aprobados"] and case_ids_to_mark:
-                placeholders = ",".join(["?"] * len(case_ids_to_mark))
+            tmp_xlsx = None
+            try:
                 cur.execute(f"""
-                UPDATE casos SET 
-                    consecutivo_impreso = 1,
-                    consecutivo_fecha_impresion = ?
-                WHERE id IN ({placeholders})
-                """, [fecha_str] + case_ids_to_mark)
-                conn.commit()
+                SELECT c.*, o.nombre as operador_nombre
+                FROM casos c
+                LEFT JOIN operadores o ON c.operador_id = o.id
+                {where_sql}
+                ORDER BY c.actualizado_en DESC, c.municipio, c.parroquia
+                """)
+                first_batch = cur.fetchmany(500)
 
-            conn.close()
+                # Protección: Si no hay casos, responder con aviso amigable para no descargar un archivo vacío
+                if not first_batch:
+                    conn.close()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html; charset=utf-8')
+                    self.end_headers()
+                    html_err = f"""
+                    <!DOCTYPE html>
+                    <html lang="es">
+                    <head>
+                        <meta charset="utf-8">
+                        <title>Sin Casos para Descargar</title>
+                        <style>
+                            body {{ font-family: system-ui, -apple-system, sans-serif; background: #0b1329; color: #f8fafc; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }}
+                            .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 20px; padding: 40px 30px; max-width: 500px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }}
+                            h2 {{ color: #f59e0b; margin: 15px 0 10px; font-size: 22px; }}
+                            p {{ color: #94a3b8; font-size: 14px; line-height: 1.6; }}
+                            .btn {{ background: #f59e0b; color: #020617; font-weight: 800; border: none; padding: 12px 24px; border-radius: 12px; cursor: pointer; margin-top: 20px; font-size: 13px; }}
+                            .btn:hover {{ background: #fbbf24; }}
+                        </style>
+                    </head>
+                    <body>
+                        <div class="card">
+                            <div style="font-size: 48px;">⚠️</div>
+                            <h2>No Hay Casos para Descargar</h2>
+                            <p>
+                                No se encontraron casos en estado <b>APROBADO</b> pendientes de descarga ({tipo}).<br><br>
+                                Recuerda ingresar a la pestaña <b>Consecutivos</b> en el panel de Supervisor y presionar el botón <b>✅ Aceptar</b> en los casos verificados antes de generar el reporte.
+                            </p>
+                            <button class="btn" onclick="window.close()">ENTENDIDO - CERRAR</button>
+                        </div>
+                    </body>
+                    </html>
+                    """
+                    self.wfile.write(html_err.encode("utf-8"))
+                    return
 
-            buf = io.BytesIO()
-            wb.save(buf)
-            buf.seek(0)
-            data_bytes = buf.getvalue()
-            wb.close()
+                case_ids_to_mark = []
+                with _export_lock:
+                    wb = openpyxl.Workbook(write_only=True)
+                    ws = wb.create_sheet(title="Consecutivos Campo")
 
-            filename = f"CONSECUTIVOS_LINEA_{fecha_tag}.xlsx"
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
-            self.send_header('Content-Length', str(len(data_bytes)))
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-            self.end_headers()
-            self.wfile.write(data_bytes)
-            return
+                    headers = [
+                        "N°", "ID_CASO", "CÓDIGO CASO", "OPERADOR", "MUNICIPIO", "PARROQUIA",
+                        "SECTOR", "DIRECCIÓN", "POSTE CONFIRMADO", "POSTE DETECTADO", "N° MEDIDOR",
+                        "DENUNCIANTE", "CÉDULA", "TELÉFONO 1", "TELÉFONO 2",
+                        "ESTATUS LLAMADA", "¿PERSISTE?", "REQUIERE CAMPO", "FECHA CONTACTO",
+                        "CATEGORÍA", "OBSERVACIÓN DETALLADA / NOVEDAD", "FECHA DESPACHO"
+                    ]
+                    font_head = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+                    fill_head = PatternFill(start_color="D97706", end_color="D97706", fill_type="solid")
+                    align_head = Alignment(horizontal="center", vertical="center")
+                    header_cells = []
+                    for h in headers:
+                        cell = WriteOnlyCell(ws, value=h)
+                        cell.font = font_head
+                        cell.fill = fill_head
+                        cell.alignment = align_head
+                        header_cells.append(cell)
+                    ws.append(header_cells)
+
+                    idx = 0
+                    batch = first_batch
+                    while batch:
+                        for r in batch:
+                            idx += 1
+                            case_ids_to_mark.append(r["id"])
+                            ws.append([
+                                idx,
+                                r["id"],
+                                r["codigo_caso"],
+                                r["operador_nombre"],
+                                r["municipio"],
+                                r["parroquia"],
+                                r["sector"],
+                                r["direccion"],
+                                r["poste_confirmado"] or "",
+                                r["poste_detectado"] or "",
+                                r["numero_medidor"] or "",
+                                r["denunciante"],
+                                r["cedula"],
+                                r["telefono_1"],
+                                r["telefono_2"],
+                                r["estatus_llamada"],
+                                r["persiste"],
+                                r["requiere_campo"],
+                                r["fecha_contacto"],
+                                r["categoria_homologada"],
+                                r["observaciones"],
+                                r["consecutivo_fecha_impresion"] or fecha_str
+                            ])
+                        batch = cur.fetchmany(500)
+
+                    if tipo in ["pendientes", "aprobados"] and case_ids_to_mark:
+                        for i_ch in range(0, len(case_ids_to_mark), 500):
+                            ch = case_ids_to_mark[i_ch:i_ch + 500]
+                            placeholders = ",".join(["?"] * len(ch))
+                            cur.execute(f"""
+                            UPDATE casos SET 
+                                consecutivo_impreso = 1,
+                                consecutivo_fecha_impresion = ?
+                            WHERE id IN ({placeholders})
+                            """, [fecha_str] + ch)
+                        conn.commit()
+                        mark_db_dirty()
+
+                    conn.close()
+                    fd, tmp_xlsx = tempfile.mkstemp(suffix=".xlsx")
+                    os.close(fd)
+                    wb.save(tmp_xlsx)
+                    wb.close()
+
+                file_size = os.path.getsize(tmp_xlsx)
+                filename = f"CONSECUTIVOS_LINEA_{fecha_tag}.xlsx"
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+                self.send_header('Content-Length', str(file_size))
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+                self.end_headers()
+                with open(tmp_xlsx, "rb") as f_xlsx:
+                    while True:
+                        chunk = f_xlsx.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+            finally:
+                if tmp_xlsx and os.path.exists(tmp_xlsx):
+                    try:
+                        os.remove(tmp_xlsx)
+                    except Exception:
+                        pass
+                gc.collect()
 
         # 9.1 Cola de verificacion de casos desestimados (Control de Calidad)
         elif path == "/api/desestimados_verificacion_queue":
@@ -1371,7 +1425,7 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             caso_id = data.get("caso_id")
             accion = data.get("accion", "CONFIRMAR_DESESTIMADO") # CONFIRMAR_DESESTIMADO o GESTIONAR_VALIDO
             validador_id = int(data.get("operador_validador_id", 1))
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_str = get_vet_time().strftime("%Y-%m-%d %H:%M:%S")
 
             if not caso_id:
                 conn.close()
@@ -1575,7 +1629,7 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
         # Aprobar caso para consecutivo de campo (Visto Bueno del Supervisor)
         elif path == "/api/supervisor/aprobar_consecutivo":
             caso_id = data.get("caso_id")
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_str = get_vet_time().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute("""
             UPDATE casos SET 
                 consecutivo_aprobado = 1,
@@ -1605,7 +1659,7 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
 
         # Aprobar en lote todos los casos pendientes para consecutivo
         elif path == "/api/supervisor/aprobar_todos_consecutivos":
-            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_str = get_vet_time().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute("""
             UPDATE casos SET 
                 consecutivo_aprobado = 1,
@@ -2009,7 +2063,7 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                         op_buckets[min_op].extend(items)
 
                 # GUARDAR EN BASE DE DATOS
-                now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                now_s = get_vet_time().strftime("%Y-%m-%d %H:%M:%S")
                 total_asignados = 0
 
                 for op_id, assigned_items in op_buckets.items():
