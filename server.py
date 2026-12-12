@@ -20,6 +20,14 @@ from datetime import datetime, timedelta, timezone
 def get_vet_time():
     """Retorna la fecha y hora oficial de Venezuela (UTC-4) para servidores en la nube como Render."""
     return datetime.now(timezone.utc) - timedelta(hours=4)
+
+HORA_APERTURA_OPS = int(os.environ.get("HORA_APERTURA_OPS", "6"))   # 6:00 AM VET
+HORA_CIERRE_OPS = int(os.environ.get("HORA_CIERRE_OPS", "18"))      # 6:00 PM VET
+
+def is_operator_write_blocked(dt=None):
+    """Bloquea guardados de operadores de 6:00 PM a 6:00 AM VET (solo visualización). Supervisor sigue 24/7."""
+    h = (dt or get_vet_time()).hour
+    return h >= HORA_CIERRE_OPS or h < HORA_APERTURA_OPS
 from collections import defaultdict
 import openpyxl
 from openpyxl.cell import WriteOnlyCell
@@ -607,7 +615,9 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                     "branch": BACKUP_BRANCH,
                     "last_backup_at": _last_backup_at,
                     "last_error": _last_backup_error,
-                    "dirty": _db_dirty
+                    "dirty": _db_dirty,
+                    "operadores_habilitados": not is_operator_write_blocked(),
+                    "horario_operadores": f"{HORA_APERTURA_OPS:02d}:00 - {HORA_CIERRE_OPS:02d}:00 VET"
                 })
             return
 
@@ -1414,6 +1424,15 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/backup_now":
             res = backup_db_to_github(reason="manual")
             self.send_json(res, 200 if res.get("ok") else 400)
+            return
+
+        # Candado horario (6:00 PM a 6:00 AM VET): solo visualización para operadores; Supervisor queda 24/7
+        if path in ("/api/save_call", "/api/desestimado_verificar") and is_operator_write_blocked():
+            self.send_json({
+                "success": False,
+                "readonly": True,
+                "error": "Sistema en modo solo visualización (horario de operadores: 6:00 AM a 6:00 PM VET). A partir de las 6:00 AM se habilita automáticamente."
+            }, 403)
             return
 
         mark_db_dirty()
