@@ -202,7 +202,7 @@ def backup_db_to_github(reason="auto"):
                 dst.close()
                 src.close()
 
-                with open(tmp_db, "rb") as f_in, gzip.open(tmp_gz, "wb", compresslevel=6) as f_out:
+                with open(tmp_db, "rb") as f_in, gzip.open(tmp_gz, "wb", compresslevel=1) as f_out:
                     while True:
                         chunk = f_in.read(65536)
                         if not chunk:
@@ -289,7 +289,7 @@ def backup_db_to_github(reason="auto"):
 
 def _backup_worker():
     while True:
-        time.sleep(15)
+        time.sleep(30)
         if not GITHUB_TOKEN:
             continue
         with _backup_lock:
@@ -297,9 +297,9 @@ def _backup_worker():
             since_write = time.time() - _last_write_ts
             since_backup = time.time() - _last_backup_ts
         if dirty:
-            if since_write >= 30:
+            if since_write >= 180:
                 backup_db_to_github(reason="idle")
-            elif since_backup >= 60:
+            elif since_backup >= 300:
                 backup_db_to_github(reason="periodic")
 
 restore_db_from_github_if_newer()
