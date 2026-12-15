@@ -1,1 +1,1 @@
-{"updated_at": "2026-12-15 13:36:04", "gestionados": 12043, "max_actualizado": "2026-12-15 13:32:51", "reason": "idle", "compressed": true, "db_file": "sala_situacional.db.gz", "size_gz_bytes": 5524885}
+{"updated_at": "2026-12-15 13:41:21", "gestionados": 12046, "max_actualizado": "2026-12-15 13:40:21", "reason": "periodic", "compressed": true, "db_file": "sala_situacional.db.gz", "size_gz_bytes": 5524901}
