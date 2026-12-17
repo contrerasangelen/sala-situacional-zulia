@@ -1464,7 +1464,7 @@ El caso se retirará de las alertas de inconsistencia y quedará consolidado com
 
         loadDashboardData();
         updateConsecutivosBadge();
-        setInterval(loadDashboardData, 12000);
+        setInterval(() => { if (!document.hidden) loadDashboardData(); }, 45000);
 
         async function devolverDesestimado(casoId, codigo) {
             await reabrirCaso(casoId, codigo);
@@ -1830,7 +1830,7 @@ El caso se retirará de las alertas de inconsistencia y quedará consolidado com
 
         document.addEventListener('DOMContentLoaded', () => {
             refreshBackupStatus();
-            setInterval(refreshBackupStatus, 30000);
+            setInterval(() => { if (!document.hidden) refreshBackupStatus(); }, 90000);
         });
     </script>
 </body>
