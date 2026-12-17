@@ -287,12 +287,12 @@
         }
 
 
-        // Latido automático cada 30s para mantenerse En Línea en el Monitor de la Sala
+        // Latido automático cada 120s para mantenerse En Línea sin saturar el servidor
         function sendOperatorPing() {
-            if (!currentOperatorId) return;
+            if (!currentOperatorId || document.hidden) return;
             fetch(`/api/operator_ping?operator_id=${currentOperatorId}`).catch(() => {});
         }
-        setInterval(sendOperatorPing, 30000);
+        setInterval(sendOperatorPing, 120000);
 
         let desestimadosQueue = [];
 
@@ -425,7 +425,6 @@
                         if (s.includes('POR ATENDER') || s.includes('PICA')) return '<span title="Por Atender" class="text-cyan-400 font-black">✔</span>';
                         if (s.includes('RECATEGOR')) return '<span title="Recategorizar" class="text-purple-400 font-black">✔</span>';
                         if (s.includes('DESESTIMAR')) return '<span title="Desestimar" class="text-rose-400 font-black">✔</span>';
-                        if (s.includes('NO APARECE')) return '<span title="Caso no Aparece en el Sistema" class="text-orange-400 font-black">✔</span>';
                         return '<span title="Pendiente" class="text-slate-500">⏳</span>';
                     };
                     if (isCompleted) {
@@ -628,7 +627,6 @@
                                 <option value="RECATEGORIZAR" ${c.estatus_llamada === 'RECATEGORIZAR' ? 'selected' : ''}>🔄 RECATEGORIZAR</option>
                                 <option value="ATENDIDO POR TERCEROS" ${c.estatus_llamada === 'ATENDIDO POR TERCEROS' ? 'selected' : ''}>👥 ATENDIDO POR TERCEROS</option>
                                 <option value="SOLICITA PICA Y PODA" ${c.estatus_llamada === 'SOLICITA PICA Y PODA' ? 'selected' : ''}>🌿 SOLICITA PICA Y PODA</option>
-                                <option value="CASO NO APARECE EN EL SISTEMA" ${c.estatus_llamada === 'CASO NO APARECE EN EL SISTEMA' ? 'selected' : ''}>🚫 CASO NO APARECE EN EL SISTEMA</option>
                             </select>
                         </div>
 
