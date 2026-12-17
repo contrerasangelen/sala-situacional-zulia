@@ -884,23 +884,36 @@
                         </div>
                     </div>
 
-                    <!-- Cajas Métricas con Números Grandes y Alto Contraste (ATEND, SIN COM, CAMPO) -->
+                    <!-- Cajas Métricas Completas (Desglose exacto que suma el 100% de gestionados + pendientes) -->
                     <div class="grid grid-cols-3 gap-1 pt-1 border-t border-slate-600/80 text-center shrink-0">
-                        <!-- Atendidos -->
-                        <div class="bg-emerald-950/70 border border-emerald-500/40 rounded-lg py-0.5 px-0.5 shadow-sm">
-                            <span class="block text-[8px] sm:text-[9px] font-black uppercase text-emerald-300 tracking-wider">Atend</span>
-                            <span class="text-base sm:text-lg font-black text-emerald-400 font-mono leading-none">${op.atendidos}</span>
+                        <div class="bg-emerald-950/70 border border-emerald-500/40 rounded-md py-0.5 px-0.5">
+                            <span class="block text-[7px] sm:text-[8px] font-black uppercase text-emerald-300 leading-tight">Atend</span>
+                            <span class="text-xs sm:text-sm font-black text-emerald-400 font-mono leading-none">${op.atendidos || 0}</span>
                         </div>
-                        <!-- Sin Comunicación -->
-                        <div class="bg-amber-950/70 border border-amber-500/40 rounded-lg py-0.5 px-0.5 shadow-sm">
-                            <span class="block text-[8px] sm:text-[9px] font-black uppercase text-amber-300 tracking-wider">Sin Com</span>
-                            <span class="text-base sm:text-lg font-black text-amber-400 font-mono leading-none">${op.sin_com}</span>
+                        <div class="bg-amber-950/70 border border-amber-500/40 rounded-md py-0.5 px-0.5">
+                            <span class="block text-[7px] sm:text-[8px] font-black uppercase text-amber-300 leading-tight">Sin Com</span>
+                            <span class="text-xs sm:text-sm font-black text-amber-400 font-mono leading-none">${op.sin_com || 0}</span>
                         </div>
-                        <!-- Campo -->
-                        <div class="bg-rose-950/70 border border-rose-500/40 rounded-lg py-0.5 px-0.5 shadow-sm">
-                            <span class="block text-[8px] sm:text-[9px] font-black uppercase text-rose-300 tracking-wider">Campo</span>
-                            <span class="text-base sm:text-lg font-black text-rose-400 font-mono leading-none">${op.campo}</span>
+                        <div class="bg-cyan-950/70 border border-cyan-500/40 rounded-md py-0.5 px-0.5">
+                            <span class="block text-[7px] sm:text-[8px] font-black uppercase text-cyan-300 leading-tight">Por Aten</span>
+                            <span class="text-xs sm:text-sm font-black text-cyan-400 font-mono leading-none">${op.por_atender || 0}</span>
                         </div>
+                        <div class="bg-rose-950/70 border border-rose-500/40 rounded-md py-0.5 px-0.5">
+                            <span class="block text-[7px] sm:text-[8px] font-black uppercase text-rose-300 leading-tight">Desest</span>
+                            <span class="text-xs sm:text-sm font-black text-rose-400 font-mono leading-none">${op.desestimar || 0}</span>
+                        </div>
+                        <div class="bg-purple-950/70 border border-purple-500/40 rounded-md py-0.5 px-0.5">
+                            <span class="block text-[7px] sm:text-[8px] font-black uppercase text-purple-300 leading-tight">Recat</span>
+                            <span class="text-xs sm:text-sm font-black text-purple-300 font-mono leading-none">${op.recategorizar || 0}</span>
+                        </div>
+                        <div class="bg-orange-950/70 border border-orange-500/40 rounded-md py-0.5 px-0.5">
+                            <span class="block text-[7px] sm:text-[8px] font-black uppercase text-orange-300 leading-tight">Otros</span>
+                            <span class="text-xs sm:text-sm font-black text-orange-400 font-mono leading-none">${op.otros_estatus || 0}</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between text-[9px] font-bold text-slate-400 pt-0.5 px-0.5 shrink-0">
+                        <span>Pend: <strong class="text-slate-200 font-mono">${op.pendientes ?? Math.max(0, (op.tot_casos || 0) - (op.auditados || 0))}</strong></span>
+                        <span>Campo: <strong class="text-rose-300 font-mono">${op.campo || 0}</strong></span>
                     </div>
                 `;
                 grid.appendChild(card);
