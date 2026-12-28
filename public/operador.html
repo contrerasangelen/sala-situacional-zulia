@@ -423,6 +423,7 @@
                         if (s.includes('ATENDIDO')) return '<span title="Atendido" class="text-emerald-400 font-black">✔</span>';
                         if (s.includes('SIN COMUNIC') || s.includes('SIN INFORM')) return '<span title="Sin Comunicación" class="text-amber-400 font-black">✔</span>';
                         if (s.includes('POR ATENDER') || s.includes('PICA')) return '<span title="Por Atender" class="text-cyan-400 font-black">✔</span>';
+                        if (s.includes('EQUIPO Y MATERIALES')) return '<span title="Solicita Equipo y Materiales" class="text-sky-400 font-black">✔</span>';
                         if (s.includes('RECATEGOR')) return '<span title="Recategorizar" class="text-purple-400 font-black">✔</span>';
                         if (s.includes('DESESTIMAR')) return '<span title="Desestimar" class="text-rose-400 font-black">✔</span>';
                         if (s.includes('NO APARECE')) return '<span title="Caso no Aparece en el Sistema" class="text-orange-400 font-black">✔</span>';
@@ -626,8 +627,7 @@
                                 <option value="POR ATENDER" ${c.estatus_llamada === 'POR ATENDER' ? 'selected' : ''}>⏳ POR ATENDER (En proceso)</option>
                                 <option value="DESESTIMAR" ${c.estatus_llamada === 'DESESTIMAR' ? 'selected' : ''}>❌ DESESTIMAR</option>
                                 <option value="RECATEGORIZAR" ${c.estatus_llamada === 'RECATEGORIZAR' ? 'selected' : ''}>🔄 RECATEGORIZAR</option>
-                                <option value="ATENDIDO POR TERCEROS" ${c.estatus_llamada === 'ATENDIDO POR TERCEROS' ? 'selected' : ''}>👥 ATENDIDO POR TERCEROS</option>
-                                <option value="SOLICITA PICA Y PODA" ${c.estatus_llamada === 'SOLICITA PICA Y PODA' ? 'selected' : ''}>🌿 SOLICITA PICA Y PODA</option>
+                                <option value="SOLICITA EQUIPO Y MATERIALES" ${c.estatus_llamada === 'SOLICITA EQUIPO Y MATERIALES' ? 'selected' : ''}>🧰 SOLICITA EQUIPO Y MATERIALES</option>
                                 <option value="CASO NO APARECE EN EL SISTEMA" ${c.estatus_llamada === 'CASO NO APARECE EN EL SISTEMA' ? 'selected' : ''}>🚫 CASO NO APARECE EN EL SISTEMA</option>
                             </select>
                         </div>
