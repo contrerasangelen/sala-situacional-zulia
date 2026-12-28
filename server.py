@@ -406,8 +406,8 @@ def audit_case_coherence(cat_hom, estatus, persiste, requiere_campo, obs):
             if est_clean != "RECATEGORIZAR":
                 warnings.append("El caso original es de Transformador (TX) pero la novedad reportada es daño físico en Poste. Debe marcarse estatus RECATEGORIZAR.")
         elif any(w in obs_clean for w in ["pica y poda", "arbol sobre cable", "ramas sobre linea"]):
-            if est_clean not in ["RECATEGORIZAR", "SOLICITA PICA Y PODA"]:
-                warnings.append("El caso original es de Transformador (TX) pero la novedad es Pica y Poda. Debe marcarse estatus RECATEGORIZAR o SOLICITA PICA Y PODA.")
+            if est_clean != "RECATEGORIZAR":
+                warnings.append("El caso original es de Transformador (TX) pero la novedad es Pica y Poda. Debe marcarse estatus RECATEGORIZAR.")
                 
     # 2. Marcado como ATENDIDO pero dice que sigue la avería
     if est_clean == "ATENDIDO":
