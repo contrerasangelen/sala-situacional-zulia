@@ -286,6 +286,177 @@
             loadOperatorQueue();
         }
 
+        function getCurrentOperatorCleanName() {
+            const el = document.getElementById('operator-display-name');
+            const raw = el ? el.innerText.trim() : '';
+            return raw.replace(/^\d+\.\s*/, '').trim() || 'OPERADOR SALA';
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        const TX_KVA_LIST = ['15 kVA', '25 kVA', '37.5 kVA', '50 kVA', '75 kVA', '100 kVA', '167 kVA', 'No indica'];
+        const TX_RESULTADO_LIST = ['TX Quemado', 'TX Bote de Aceite', 'TX Sobrecargado', 'TX Dañado'];
+
+        function renderSelectOptions(list, selectedVal) {
+            const selNorm = (selectedVal || '').trim().toUpperCase();
+            return '<option value="">-- Seleccionar --</option>' + list.map(item => {
+                const isSel = selNorm && item.toUpperCase() === selNorm ? 'selected' : '';
+                return `<option value="${escapeHtml(item)}" ${isSel}>${escapeHtml(item)}</option>`;
+            }).join('');
+        }
+
+        function parseTxPlantilla(obs) {
+            const data = {
+                ubt: '', sector: '', capInst: '', capNueva: '',
+                viviendas: '', pegasus: '', resultado: '', responsable: '', comentario: ''
+            };
+            if (!obs) return data;
+            const lines = String(obs).split(/\r?\n/);
+            let inComentario = false;
+            const commLines = [];
+            for (const line of lines) {
+                const m = line.match(/^\s*([A-ZÁÉÍÓÚÑ\s,]+?)\s*:\s*(.*)$/i);
+                if (m && !inComentario) {
+                    const key = m[1].trim().toUpperCase();
+                    const val = m[2].trim();
+                    if (key === 'UBT') data.ubt = val;
+                    else if (key.startsWith('SECTOR')) data.sector = val;
+                    else if (key === 'CAPACIDAD TX INSTALADO') data.capInst = val;
+                    else if (key === 'CAPACIDAD TX A INSTALAR') data.capNueva = val;
+                    else if (key.startsWith('CANTIDAD DE VIVIENDA')) data.viviendas = val;
+                    else if (key === 'PEGASUS') data.pegasus = val;
+                    else if (key === 'RESULTADO') data.resultado = val;
+                    else if (key === 'RESPONSABLE') data.responsable = val;
+                    else if (key.startsWith('COMENTARIO')) {
+                        inComentario = true;
+                        if (val) commLines.push(val);
+                    }
+                } else if (inComentario) {
+                    commLines.push(line);
+                }
+            }
+            data.comentario = commLines.join('\n').trim();
+            return data;
+        }
+
+        function buildTxPlantillaText(casoId, tipo) {
+            if (tipo === 'INSP') {
+                const ubt = (document.getElementById(`txi-ubt-${casoId}`)?.value || '').trim().toUpperCase();
+                const sector = (document.getElementById(`txi-sector-${casoId}`)?.value || '').trim();
+                const capInst = (document.getElementById(`txi-cap-inst-${casoId}`)?.value || '').trim();
+                const capNueva = (document.getElementById(`txi-cap-nueva-${casoId}`)?.value || '').trim();
+                const viviendas = (document.getElementById(`txi-viviendas-${casoId}`)?.value || '').trim();
+                const pegasus = (document.getElementById(`txi-pegasus-${casoId}`)?.value || '').trim();
+                const resultado = (document.getElementById(`txi-resultado-${casoId}`)?.value || '').trim();
+                const respEl = document.getElementById(`txi-responsable-${casoId}`);
+                const responsable = (respEl?.value || getCurrentOperatorCleanName()).trim();
+                return [
+                    `ESTATUS: TX INSPECCIONADO`,
+                    `UBT: ${ubt || 'N/A'}`,
+                    `SECTOR, CALLE, REFERENCIA: ${sector || 'N/A'}`,
+                    `CAPACIDAD TX INSTALADO: ${capInst || 'No indica'}`,
+                    `CAPACIDAD TX A INSTALAR: ${capNueva || 'No indica'}`,
+                    `CANTIDAD DE VIVIENDAS: ${viviendas || 'N/A'}`,
+                    `PEGASUS: ${pegasus || 'N/A'}`,
+                    `RESULTADO: ${resultado || 'N/A'}`,
+                    `RESPONSABLE: ${responsable}`
+                ].join('\n');
+            } else {
+                const ubt = (document.getElementById(`txs-ubt-${casoId}`)?.value || '').trim().toUpperCase();
+                const sector = (document.getElementById(`txs-sector-${casoId}`)?.value || '').trim();
+                const capInst = (document.getElementById(`txs-cap-inst-${casoId}`)?.value || '').trim();
+                const viviendas = (document.getElementById(`txs-viviendas-${casoId}`)?.value || '').trim();
+                const comentario = (document.getElementById(`txs-comentario-${casoId}`)?.value || '').trim();
+                return [
+                    `ESTATUS: TX SIN INSPECCIÓN`,
+                    `UBT: ${ubt || 'N/A'}`,
+                    `SECTOR, CALLE, REFERENCIA: ${sector || 'N/A'}`,
+                    `CAPACIDAD TX INSTALADO: ${capInst || 'No indica'}`,
+                    `CANTIDAD DE VIVIENDAS: ${viviendas || 'N/A'}`,
+                    `COMENTARIO DEL USUARIO: ${comentario || 'N/A'}`
+                ].join('\n');
+            }
+        }
+
+        function onCaseStatusChange(casoId) {
+            const est = document.getElementById(`case-status-${casoId}`)?.value || '';
+            const pInsp = document.getElementById(`tx-panel-insp-${casoId}`);
+            const pSin = document.getElementById(`tx-panel-sin-${casoId}`);
+            if (pInsp) pInsp.classList.toggle('hidden', est !== 'TX INSPECCIONADO');
+            if (pSin) pSin.classList.toggle('hidden', est !== 'TX SIN INSPECCION');
+
+            const posteVal = (document.getElementById(`case-poste-${casoId}`)?.value || '').trim();
+            const perEl = document.getElementById(`case-persiste-${casoId}`);
+
+            if (est === 'TX INSPECCIONADO') {
+                const ubtEl = document.getElementById(`txi-ubt-${casoId}`);
+                if (ubtEl && !ubtEl.value.trim() && posteVal) ubtEl.value = posteVal;
+                const respEl = document.getElementById(`txi-responsable-${casoId}`);
+                if (respEl) respEl.value = getCurrentOperatorCleanName();
+                if (perEl && !perEl.value) perEl.value = 'INSPECCIONADO';
+                syncTxPlantilla(casoId, 'INSP');
+            } else if (est === 'TX SIN INSPECCION') {
+                const ubtEl = document.getElementById(`txs-ubt-${casoId}`);
+                if (ubtEl && !ubtEl.value.trim() && posteVal) ubtEl.value = posteVal;
+                if (perEl && !perEl.value) perEl.value = 'POR INSPECCIONAR';
+                syncTxPlantilla(casoId, 'SIN');
+            }
+        }
+
+        function syncTxPlantilla(casoId, tipo) {
+            const obsEl = document.getElementById(`case-obs-${casoId}`);
+            if (obsEl) {
+                obsEl.value = buildTxPlantillaText(casoId, tipo);
+            }
+            const ubtInputId = tipo === 'INSP' ? `txi-ubt-${casoId}` : `txs-ubt-${casoId}`;
+            const ubtVal = (document.getElementById(ubtInputId)?.value || '').trim().toUpperCase();
+            const posteEl = document.getElementById(`case-poste-${casoId}`);
+            if (posteEl && ubtVal) {
+                posteEl.value = ubtVal;
+            }
+            if (tipo === 'INSP') {
+                const resVal = (document.getElementById(`txi-resultado-${casoId}`)?.value || '').toUpperCase();
+                const perEl = document.getElementById(`case-persiste-${casoId}`);
+                if (perEl) {
+                    if (resVal === 'TX QUEMADO') perEl.value = 'TX QUEMADO';
+                    else if (resVal === 'TX BOTE DE ACEITE') perEl.value = 'TX CON BOTE DE ACEITE';
+                }
+            }
+        }
+
+        async function copiarPlantillaTX(casoId, tipo, btnEl) {
+            const texto = buildTxPlantillaText(casoId, tipo);
+            const obsEl = document.getElementById(`case-obs-${casoId}`);
+            if (obsEl) obsEl.value = texto;
+
+            try {
+                await navigator.clipboard.writeText(texto);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = texto;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+
+            if (btnEl) {
+                const orig = btnEl.innerHTML;
+                btnEl.innerHTML = '✅ ¡Copiado!';
+                btnEl.classList.add('bg-emerald-600', 'text-white', 'border-emerald-400');
+                setTimeout(() => {
+                    btnEl.innerHTML = orig;
+                    btnEl.classList.remove('bg-emerald-600', 'text-white', 'border-emerald-400');
+                }, 2200);
+            }
+        }
+
 
         // Latido automático cada 120s para mantenerse En Línea sin saturar el servidor
         function sendOperatorPing() {
@@ -424,6 +595,8 @@
                         if (s.includes('SIN COMUNIC') || s.includes('SIN INFORM')) return '<span title="Sin Comunicación" class="text-amber-400 font-black">✔</span>';
                         if (s.includes('POR ATENDER') || s.includes('PICA')) return '<span title="Por Atender" class="text-cyan-400 font-black">✔</span>';
                         if (s.includes('EQUIPO Y MATERIALES')) return '<span title="Solicita Equipo y Materiales" class="text-sky-400 font-black">✔</span>';
+                        if (s.includes('TX INSPECCIONADO')) return '<span title="TX Inspeccionado" class="text-teal-400 font-black">✔</span>';
+                        if (s.includes('TX SIN INSPECC')) return '<span title="TX Sin Inspección" class="text-indigo-400 font-black">✔</span>';
                         if (s.includes('RECATEGOR')) return '<span title="Recategorizar" class="text-purple-400 font-black">✔</span>';
                         if (s.includes('DESESTIMAR')) return '<span title="Desestimar" class="text-rose-400 font-black">✔</span>';
                         if (s.includes('NO APARECE')) return '<span title="Caso no Aparece en el Sistema" class="text-orange-400 font-black">✔</span>';
@@ -567,6 +740,12 @@
                     ? "bg-slate-900 border-2 border-rose-500 rounded-2xl p-4 lg:p-5 flex flex-col gap-3 shadow-xl shadow-rose-950/40 relative" 
                     : "bg-slate-900 border border-slate-800 rounded-2xl p-4 lg:p-5 flex flex-col gap-3 shadow";
 
+                const txParsed = parseTxPlantilla(c.observaciones || '');
+                const isTxInsp = (c.estatus_llamada === 'TX INSPECCIONADO');
+                const isTxSin = (c.estatus_llamada === 'TX SIN INSPECCION' || c.estatus_llamada === 'TX SIN INSPECCIÓN');
+                const initUbt = txParsed.ubt || c.poste_confirmado || (c.poste_detectado && c.poste_detectado !== 'No indicado' ? c.poste_detectado : '');
+                const initResp = txParsed.responsable || getCurrentOperatorCleanName();
+
                 cDiv.innerHTML = `
                     <!-- Banner de Alerta Exclusivo para el Caso Devuelto -->
                     ${isDevuelto ? `
@@ -619,7 +798,7 @@
                         <!-- Estatus de llamada -->
                         <div>
                             <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Estatus de Llamada *</label>
-                            <select id="case-status-${c.id}" class="w-full bg-slate-800 text-xs text-white border ${isDevuelto ? 'border-rose-400 ring-1 ring-rose-400' : 'border-slate-700'} rounded-lg p-2 font-semibold focus:ring-2 focus:ring-blue-500">
+                            <select id="case-status-${c.id}" onchange="onCaseStatusChange(${c.id})" class="w-full bg-slate-800 text-xs text-white border ${isDevuelto ? 'border-rose-400 ring-1 ring-rose-400' : 'border-slate-700'} rounded-lg p-2 font-semibold focus:ring-2 focus:ring-blue-500">
                                 <option value="">-- Seleccionar --</option>
                                 <option value="ATENDIDO" ${c.estatus_llamada === 'ATENDIDO' ? 'selected' : ''}>✅ ATENDIDO (Solventado)</option>
                                 <option value="SIN COMUNICACIÓN" ${c.estatus_llamada === 'SIN COMUNICACIÓN' ? 'selected' : ''}>📵 SIN COMUNICACIÓN</option>
@@ -628,6 +807,8 @@
                                 <option value="DESESTIMAR" ${c.estatus_llamada === 'DESESTIMAR' ? 'selected' : ''}>❌ DESESTIMAR</option>
                                 <option value="RECATEGORIZAR" ${c.estatus_llamada === 'RECATEGORIZAR' ? 'selected' : ''}>🔄 RECATEGORIZAR</option>
                                 <option value="SOLICITA EQUIPO Y MATERIALES" ${c.estatus_llamada === 'SOLICITA EQUIPO Y MATERIALES' ? 'selected' : ''}>🧰 SOLICITA EQUIPO Y MATERIALES</option>
+                                <option value="TX INSPECCIONADO" ${isTxInsp ? 'selected' : ''}>🔍 TX INSPECCIONADO</option>
+                                <option value="TX SIN INSPECCION" ${isTxSin ? 'selected' : ''}>📋 TX SIN INSPECCIÓN</option>
                                 <option value="CASO NO APARECE EN EL SISTEMA" ${c.estatus_llamada === 'CASO NO APARECE EN EL SISTEMA' ? 'selected' : ''}>🚫 CASO NO APARECE EN EL SISTEMA</option>
                             </select>
                         </div>
@@ -658,11 +839,99 @@
                         </div>
                     </div>
 
+                    <!-- Plantilla Especial 1: TX INSPECCIONADO -->
+                    <div id="tx-panel-insp-${c.id}" class="${isTxInsp ? '' : 'hidden'} bg-teal-950/35 border border-teal-500/40 rounded-xl p-3 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-teal-500/25 pb-2">
+                            <span class="text-xs font-black text-teal-300 uppercase tracking-wide flex items-center gap-1.5">
+                                🔍 Plantilla Especial: TX Inspeccionado
+                            </span>
+                            <button type="button" onclick="copiarPlantillaTX(${c.id}, 'INSP', this)" class="px-3 py-1 rounded-lg text-[11px] font-bold bg-teal-600 hover:bg-teal-500 text-white border border-teal-400/50 shadow transition active:scale-95">
+                                📋 Copiar Información
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">a) UBT</label>
+                                <input id="txi-ubt-${c.id}" type="text" value="${escapeHtml(initUbt)}" oninput="syncTxPlantilla(${c.id}, 'INSP')" placeholder="Ej. L14B11" class="w-full bg-slate-900 text-xs text-cyan-300 font-mono font-bold uppercase border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">b) Sector, Calle, Referencia</label>
+                                <input id="txi-sector-${c.id}" type="text" value="${escapeHtml(txParsed.sector)}" oninput="syncTxPlantilla(${c.id}, 'INSP')" placeholder="Ej. Sector Pomona, Calle 102, frente a la escuela" class="w-full bg-slate-900 text-xs text-white border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">c) Capacidad TX Instalado</label>
+                                <select id="txi-cap-inst-${c.id}" onchange="syncTxPlantilla(${c.id}, 'INSP')" class="w-full bg-slate-900 text-xs text-white border border-teal-500/40 rounded-lg p-2 font-semibold focus:ring-2 focus:ring-teal-500">
+                                    ${renderSelectOptions(TX_KVA_LIST, txParsed.capInst)}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">d) Capacidad TX a Instalar</label>
+                                <select id="txi-cap-nueva-${c.id}" onchange="syncTxPlantilla(${c.id}, 'INSP')" class="w-full bg-slate-900 text-xs text-white border border-teal-500/40 rounded-lg p-2 font-semibold focus:ring-2 focus:ring-teal-500">
+                                    ${renderSelectOptions(TX_KVA_LIST, txParsed.capNueva)}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">e) Cantidad de Viviendas</label>
+                                <input id="txi-viviendas-${c.id}" type="number" min="0" value="${escapeHtml(txParsed.viviendas)}" oninput="syncTxPlantilla(${c.id}, 'INSP')" placeholder="Ej. 25" class="w-full bg-slate-900 text-xs text-white border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">f) Pegasus</label>
+                                <input id="txi-pegasus-${c.id}" type="text" value="${escapeHtml(txParsed.pegasus)}" oninput="syncTxPlantilla(${c.id}, 'INSP')" placeholder="N° / código Pegasus" class="w-full bg-slate-900 text-xs text-white font-mono border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">g) Resultado</label>
+                                <select id="txi-resultado-${c.id}" onchange="syncTxPlantilla(${c.id}, 'INSP')" class="w-full bg-slate-900 text-xs text-amber-300 font-bold border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                                    ${renderSelectOptions(TX_RESULTADO_LIST, txParsed.resultado)}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">Responsable (OP Sala)</label>
+                                <input id="txi-responsable-${c.id}" type="text" value="${escapeHtml(initResp)}" readonly class="w-full bg-slate-950/80 text-xs text-emerald-300 font-bold border border-teal-500/30 rounded-lg p-2 cursor-not-allowed">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Plantilla Especial 2: TX SIN INSPECCIÓN -->
+                    <div id="tx-panel-sin-${c.id}" class="${isTxSin ? '' : 'hidden'} bg-indigo-950/35 border border-indigo-500/40 rounded-xl p-3 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-500/25 pb-2">
+                            <span class="text-xs font-black text-indigo-300 uppercase tracking-wide flex items-center gap-1.5">
+                                📋 Plantilla Especial: TX Sin Inspección
+                            </span>
+                            <button type="button" onclick="copiarPlantillaTX(${c.id}, 'SIN', this)" class="px-3 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/50 shadow transition active:scale-95">
+                                📋 Copiar Información
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">a) UBT</label>
+                                <input id="txs-ubt-${c.id}" type="text" value="${escapeHtml(initUbt)}" oninput="syncTxPlantilla(${c.id}, 'SIN')" placeholder="Ej. L14B11" class="w-full bg-slate-900 text-xs text-cyan-300 font-mono font-bold uppercase border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">b) Sector, Calle, Referencia</label>
+                                <input id="txs-sector-${c.id}" type="text" value="${escapeHtml(txParsed.sector)}" oninput="syncTxPlantilla(${c.id}, 'SIN')" placeholder="Ej. Sector Pomona, Calle 102, frente a la escuela" class="w-full bg-slate-900 text-xs text-white border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">c) Capacidad TX Instalado</label>
+                                <select id="txs-cap-inst-${c.id}" onchange="syncTxPlantilla(${c.id}, 'SIN')" class="w-full bg-slate-900 text-xs text-white border border-indigo-500/40 rounded-lg p-2 font-semibold focus:ring-2 focus:ring-indigo-500">
+                                    ${renderSelectOptions(TX_KVA_LIST, txParsed.capInst)}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">d) Cantidad de Viviendas</label>
+                                <input id="txs-viviendas-${c.id}" type="number" min="0" value="${escapeHtml(txParsed.viviendas)}" oninput="syncTxPlantilla(${c.id}, 'SIN')" placeholder="Ej. 20" class="w-full bg-slate-900 text-xs text-white border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div class="sm:col-span-3">
+                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">e) Comentario del Usuario</label>
+                                <textarea id="txs-comentario-${c.id}" rows="2" oninput="syncTxPlantilla(${c.id}, 'SIN')" placeholder="Detalle lo indicado por el usuario..." class="w-full bg-slate-900 text-xs text-white border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">${escapeHtml(txParsed.comentario)}</textarea>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Observaciones, Poste y Medidor con Autocompletado Predictivo -->
                     <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
                         <div class="sm:col-span-6">
                             <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Observaciones de la Llamada / Testimonio</label>
-                            <input id="case-obs-${c.id}" type="text" value="${c.observaciones || ''}" placeholder="Ej. Se contactó al usuario..." class="w-full bg-slate-800 text-xs text-white border border-slate-700 rounded-lg p-2 focus:ring-2 focus:ring-blue-500">
+                            <textarea id="case-obs-${c.id}" rows="2" placeholder="Ej. Se contactó al usuario..." class="w-full bg-slate-800 text-xs text-white border border-slate-700 rounded-lg p-2 focus:ring-2 focus:ring-blue-500">${escapeHtml(c.observaciones || '')}</textarea>
                         </div>
                         <div class="sm:col-span-3 relative">
                             <div class="flex items-center justify-between mb-1">
@@ -755,6 +1024,19 @@
                 let obs = obsEl ? obsEl.value : (c.observaciones || '');
                 let poste = posteEl ? posteEl.value : (c.poste_confirmado || '');
                 let medidor = medidorEl ? medidorEl.value : (c.numero_medidor || '');
+
+                // Garantizar que las plantillas de TX se guarden con saltos de línea en Observaciones y sincronicen UBT
+                if (estEl && est === 'TX INSPECCIONADO') {
+                    obs = buildTxPlantillaText(c.id, 'INSP');
+                    if (obsEl) obsEl.value = obs;
+                    const ubtVal = (document.getElementById(`txi-ubt-${c.id}`)?.value || '').trim().toUpperCase();
+                    if (!poste && ubtVal) poste = ubtVal;
+                } else if (estEl && est === 'TX SIN INSPECCION') {
+                    obs = buildTxPlantillaText(c.id, 'SIN');
+                    if (obsEl) obsEl.value = obs;
+                    const ubtVal = (document.getElementById(`txs-ubt-${c.id}`)?.value || '').trim().toUpperCase();
+                    if (!poste && ubtVal) poste = ubtVal;
+                }
 
                 if (!est && !isPreviamenteAprobado) {
                     alert(`Por favor selecciona el Estatus de Llamada para el caso devuelto / pendiente ${c.codigo_caso}.`);
@@ -1121,6 +1403,16 @@
             const mEl = document.getElementById(`case-medidor-${casoId}`);
             if (pEl && ubt) pEl.value = ubt;
             if (mEl && medidor) mEl.value = medidor;
+
+            if (ubt) {
+                const txiUbt = document.getElementById(`txi-ubt-${casoId}`);
+                const txsUbt = document.getElementById(`txs-ubt-${casoId}`);
+                if (txiUbt) txiUbt.value = ubt;
+                if (txsUbt) txsUbt.value = ubt;
+                const est = document.getElementById(`case-status-${casoId}`)?.value || '';
+                if (est === 'TX INSPECCIONADO') syncTxPlantilla(casoId, 'INSP');
+                else if (est === 'TX SIN INSPECCION') syncTxPlantilla(casoId, 'SIN');
+            }
 
             const dropP = document.getElementById(`dropdown-poste-${casoId}`);
             const dropM = document.getElementById(`dropdown-medidor-${casoId}`);
