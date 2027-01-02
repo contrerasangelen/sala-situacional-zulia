@@ -401,11 +401,13 @@
                 if (respEl) respEl.value = getCurrentOperatorCleanName();
                 if (perEl && !perEl.value) perEl.value = 'INSPECCIONADO';
                 syncTxPlantilla(casoId, 'INSP');
+                autoCompletarDireccionDesdeUbt(casoId, 'INSP');
             } else if (est === 'TX SIN INSPECCION') {
                 const ubtEl = document.getElementById(`txs-ubt-${casoId}`);
                 if (ubtEl && !ubtEl.value.trim() && posteVal) ubtEl.value = posteVal;
                 if (perEl && !perEl.value) perEl.value = 'POR INSPECCIONAR';
                 syncTxPlantilla(casoId, 'SIN');
+                autoCompletarDireccionDesdeUbt(casoId, 'SIN');
             }
         }
 
@@ -850,13 +852,21 @@
                             </button>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <div>
-                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">a) UBT</label>
-                                <input id="txi-ubt-${c.id}" type="text" value="${escapeHtml(initUbt)}" oninput="syncTxPlantilla(${c.id}, 'INSP')" placeholder="Ej. L14B11" class="w-full bg-slate-900 text-xs text-cyan-300 font-mono font-bold uppercase border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                            <div class="relative">
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="block text-[10px] font-bold uppercase text-teal-200/80">a) UBT</label>
+                                    <span class="text-[9px] text-cyan-400 font-bold">Predictivo ⚡</span>
+                                </div>
+                                <input id="txi-ubt-${c.id}" type="text" value="${escapeHtml(initUbt)}" oninput="syncTxPlantilla(${c.id}, 'INSP'); buscarUbtPlantilla(${c.id}, 'INSP', this.value)" autocomplete="off" placeholder="Ej. L14B11" class="w-full bg-slate-900 text-xs text-cyan-300 font-mono font-bold uppercase border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                                <div id="dropdown-txi-ubt-${c.id}" class="hidden absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-teal-500/60 rounded-xl shadow-2xl z-50 max-h-48 overflow-y-auto divide-y divide-slate-800 text-left"></div>
                             </div>
-                            <div class="sm:col-span-2">
-                                <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">b) Sector, Calle, Referencia</label>
-                                <input id="txi-sector-${c.id}" type="text" value="${escapeHtml(txParsed.sector)}" oninput="syncTxPlantilla(${c.id}, 'INSP')" placeholder="Ej. Sector Pomona, Calle 102, frente a la escuela" class="w-full bg-slate-900 text-xs text-white border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                            <div class="sm:col-span-2 relative">
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="block text-[10px] font-bold uppercase text-teal-200/80">b) Sector, Calle, Referencia</label>
+                                    <span class="text-[9px] text-teal-300 font-bold">Búsqueda inteligente 🔍</span>
+                                </div>
+                                <input id="txi-sector-${c.id}" type="text" value="${escapeHtml(txParsed.sector)}" oninput="syncTxPlantilla(${c.id}, 'INSP'); buscarSectorPlantilla(${c.id}, 'INSP', this.value)" autocomplete="off" placeholder="Escribe sector o calle para buscar, o agrega referencia..." class="w-full bg-slate-900 text-xs text-white border border-teal-500/40 rounded-lg p-2 focus:ring-2 focus:ring-teal-500">
+                                <div id="dropdown-txi-sector-${c.id}" class="hidden absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-teal-500/60 rounded-xl shadow-2xl z-50 max-h-52 overflow-y-auto divide-y divide-slate-800 text-left"></div>
                             </div>
                             <div>
                                 <label class="block text-[10px] font-bold uppercase text-teal-200/80 mb-1">c) Capacidad TX Instalado</label>
@@ -902,13 +912,21 @@
                             </button>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <div>
-                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">a) UBT</label>
-                                <input id="txs-ubt-${c.id}" type="text" value="${escapeHtml(initUbt)}" oninput="syncTxPlantilla(${c.id}, 'SIN')" placeholder="Ej. L14B11" class="w-full bg-slate-900 text-xs text-cyan-300 font-mono font-bold uppercase border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                            <div class="relative">
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="block text-[10px] font-bold uppercase text-indigo-200/80">a) UBT</label>
+                                    <span class="text-[9px] text-cyan-400 font-bold">Predictivo ⚡</span>
+                                </div>
+                                <input id="txs-ubt-${c.id}" type="text" value="${escapeHtml(initUbt)}" oninput="syncTxPlantilla(${c.id}, 'SIN'); buscarUbtPlantilla(${c.id}, 'SIN', this.value)" autocomplete="off" placeholder="Ej. L14B11" class="w-full bg-slate-900 text-xs text-cyan-300 font-mono font-bold uppercase border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                                <div id="dropdown-txs-ubt-${c.id}" class="hidden absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-indigo-500/60 rounded-xl shadow-2xl z-50 max-h-48 overflow-y-auto divide-y divide-slate-800 text-left"></div>
                             </div>
-                            <div class="sm:col-span-2">
-                                <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">b) Sector, Calle, Referencia</label>
-                                <input id="txs-sector-${c.id}" type="text" value="${escapeHtml(txParsed.sector)}" oninput="syncTxPlantilla(${c.id}, 'SIN')" placeholder="Ej. Sector Pomona, Calle 102, frente a la escuela" class="w-full bg-slate-900 text-xs text-white border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                            <div class="sm:col-span-2 relative">
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="block text-[10px] font-bold uppercase text-indigo-200/80">b) Sector, Calle, Referencia</label>
+                                    <span class="text-[9px] text-indigo-300 font-bold">Búsqueda inteligente 🔍</span>
+                                </div>
+                                <input id="txs-sector-${c.id}" type="text" value="${escapeHtml(txParsed.sector)}" oninput="syncTxPlantilla(${c.id}, 'SIN'); buscarSectorPlantilla(${c.id}, 'SIN', this.value)" autocomplete="off" placeholder="Escribe sector o calle para buscar, o agrega referencia..." class="w-full bg-slate-900 text-xs text-white border border-indigo-500/40 rounded-lg p-2 focus:ring-2 focus:ring-indigo-500">
+                                <div id="dropdown-txs-sector-${c.id}" class="hidden absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-indigo-500/60 rounded-xl shadow-2xl z-50 max-h-52 overflow-y-auto divide-y divide-slate-800 text-left"></div>
                             </div>
                             <div>
                                 <label class="block text-[10px] font-bold uppercase text-indigo-200/80 mb-1">c) Capacidad TX Instalado</label>
@@ -1341,14 +1359,17 @@
                         drop.classList.remove('hidden');
                         return;
                     }
-                    drop.innerHTML = data.map(item => `
-                        <div onclick="seleccionarPosteMedidor(${casoId}, '${item.ubt || ''}', '${item.medidor || ''}')" class="p-2.5 hover:bg-slate-800/90 cursor-pointer transition">
+                    window._padronResults = window._padronResults || {};
+                    const cacheKey = `poste_${casoId}`;
+                    window._padronResults[cacheKey] = data;
+                    drop.innerHTML = data.map((item, idx) => `
+                        <div onclick="seleccionarPadronItem(${casoId}, '${cacheKey}', ${idx})" class="p-2.5 hover:bg-slate-800/90 cursor-pointer transition">
                             <div class="flex items-center justify-between">
-                                <span class="font-mono font-bold text-cyan-300 text-xs">⚡ ${item.ubt}</span>
-                                <span class="font-mono text-amber-300 text-[10px] bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">Med: ${item.medidor || 'S/M'}</span>
+                                <span class="font-mono font-bold text-cyan-300 text-xs">⚡ ${escapeHtml(item.ubt)}</span>
+                                <span class="font-mono text-amber-300 text-[10px] bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">Med: ${escapeHtml(item.medidor || 'S/M')}</span>
                             </div>
                             <div class="text-[10px] text-slate-400 mt-0.5 truncate">
-                                ${item.suscriptor ? item.suscriptor + ' - ' : ''}${item.sector || item.calle || ''}
+                                ${item.suscriptor ? escapeHtml(item.suscriptor) + ' - ' : ''}${escapeHtml(formatearDireccionPadron(item.sector, item.calle))}
                             </div>
                         </div>
                     `).join('');
@@ -1380,14 +1401,17 @@
                         drop.classList.remove('hidden');
                         return;
                     }
-                    drop.innerHTML = data.map(item => `
-                        <div onclick="seleccionarPosteMedidor(${casoId}, '${item.ubt || ''}', '${item.medidor || ''}')" class="p-2.5 hover:bg-slate-800/90 cursor-pointer transition">
+                    window._padronResults = window._padronResults || {};
+                    const cacheKey = `med_${casoId}`;
+                    window._padronResults[cacheKey] = data;
+                    drop.innerHTML = data.map((item, idx) => `
+                        <div onclick="seleccionarPadronItem(${casoId}, '${cacheKey}', ${idx})" class="p-2.5 hover:bg-slate-800/90 cursor-pointer transition">
                             <div class="flex items-center justify-between">
-                                <span class="font-mono font-bold text-amber-300 text-xs">📟 Med: ${item.medidor}</span>
-                                <span class="font-mono text-cyan-300 text-[10px] bg-cyan-500/10 px-1.5 py-0.5 rounded border border-cyan-500/20">Poste: ${item.ubt || 'S/P'}</span>
+                                <span class="font-mono font-bold text-amber-300 text-xs">📟 Med: ${escapeHtml(item.medidor)}</span>
+                                <span class="font-mono text-cyan-300 text-[10px] bg-cyan-500/10 px-1.5 py-0.5 rounded border border-cyan-500/20">Poste: ${escapeHtml(item.ubt || 'S/P')}</span>
                             </div>
                             <div class="text-[10px] text-slate-400 mt-0.5 truncate">
-                                ${item.suscriptor ? item.suscriptor + ' - ' : ''}${item.sector || item.calle || ''}
+                                ${item.suscriptor ? escapeHtml(item.suscriptor) + ' - ' : ''}${escapeHtml(formatearDireccionPadron(item.sector, item.calle))}
                             </div>
                         </div>
                     `).join('');
@@ -1398,32 +1422,157 @@
             }, 250);
         }
 
-        function seleccionarPosteMedidor(casoId, ubt, medidor) {
+        let debounceTimerTxUbt = null;
+        let debounceTimerTxSector = null;
+
+        function formatearDireccionPadron(sector, calle) {
+            const s = (sector || '').trim();
+            const c = (calle || '').trim();
+            if (s && c && s.toUpperCase() !== c.toUpperCase()) return `${s}, ${c}`;
+            return s || c || '';
+        }
+
+        function buscarUbtPlantilla(casoId, tipo, val) {
+            clearTimeout(debounceTimerTxUbt);
+            const prefix = tipo === 'INSP' ? 'txi' : 'txs';
+            const drop = document.getElementById(`dropdown-${prefix}-ubt-${casoId}`);
+            if (!drop) return;
+            const clean = val.trim();
+            if (clean.length < 3) {
+                drop.innerHTML = '';
+                drop.classList.add('hidden');
+                return;
+            }
+            debounceTimerTxUbt = setTimeout(async () => {
+                try {
+                    const res = await fetch(`/api/buscar_postes?q=${encodeURIComponent(clean)}`);
+                    const data = await res.json();
+                    if (!data || data.length === 0) {
+                        drop.innerHTML = '<div class="p-2 text-[11px] text-slate-500 italic">No se hallaron UBT con esa coincidencia</div>';
+                        drop.classList.remove('hidden');
+                        return;
+                    }
+                    window._padronResults = window._padronResults || {};
+                    const cacheKey = `${prefix}_ubt_${casoId}`;
+                    window._padronResults[cacheKey] = data;
+                    drop.innerHTML = data.map((item, idx) => `
+                        <div onclick="seleccionarPadronItem(${casoId}, '${cacheKey}', ${idx})" class="p-2 hover:bg-slate-800/90 cursor-pointer transition">
+                            <div class="flex items-center justify-between">
+                                <span class="font-mono font-bold text-cyan-300 text-xs">⚡ ${escapeHtml(item.ubt)}</span>
+                                <span class="font-mono text-amber-300 text-[10px]">Med: ${escapeHtml(item.medidor || 'S/M')}</span>
+                            </div>
+                            <div class="text-[10px] text-slate-300 mt-0.5 truncate">
+                                📍 ${escapeHtml(formatearDireccionPadron(item.sector, item.calle) || 'Sin dirección en padrón')}
+                            </div>
+                        </div>
+                    `).join('');
+                    drop.classList.remove('hidden');
+                } catch(e) {
+                    console.error("Error buscando UBT plantilla:", e);
+                }
+            }, 250);
+        }
+
+        function buscarSectorPlantilla(casoId, tipo, val) {
+            clearTimeout(debounceTimerTxSector);
+            const prefix = tipo === 'INSP' ? 'txi' : 'txs';
+            const drop = document.getElementById(`dropdown-${prefix}-sector-${casoId}`);
+            if (!drop) return;
+            const clean = val.trim();
+            if (clean.length < 3) {
+                drop.innerHTML = '';
+                drop.classList.add('hidden');
+                return;
+            }
+            debounceTimerTxSector = setTimeout(async () => {
+                try {
+                    const res = await fetch(`/api/buscar_postes?q=${encodeURIComponent(clean)}&modo=sector`);
+                    const data = await res.json();
+                    if (!data || data.length === 0) {
+                        drop.innerHTML = '<div class="p-2 text-[11px] text-slate-500 italic">Sin coincidencias por sector/calle en el padrón</div>';
+                        drop.classList.remove('hidden');
+                        return;
+                    }
+                    window._padronResults = window._padronResults || {};
+                    const cacheKey = `${prefix}_sec_${casoId}`;
+                    window._padronResults[cacheKey] = data;
+                    drop.innerHTML = data.map((item, idx) => `
+                        <div onclick="seleccionarPadronItem(${casoId}, '${cacheKey}', ${idx})" class="p-2 hover:bg-slate-800/90 cursor-pointer transition">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs font-bold text-white truncate">📍 ${escapeHtml(formatearDireccionPadron(item.sector, item.calle))}</span>
+                                <span class="font-mono font-bold text-cyan-300 text-[10px] bg-cyan-500/10 px-1.5 py-0.5 rounded border border-cyan-500/30 shrink-0">UBT: ${escapeHtml(item.ubt || 'S/P')}</span>
+                            </div>
+                            ${item.suscriptor ? `<div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHtml(item.suscriptor)}</div>` : ''}
+                        </div>
+                    `).join('');
+                    drop.classList.remove('hidden');
+                } catch(e) {
+                    console.error("Error buscando sector:", e);
+                }
+            }, 300);
+        }
+
+        async function autoCompletarDireccionDesdeUbt(casoId, tipo) {
+            const prefix = tipo === 'INSP' ? 'txi' : 'txs';
+            const ubt = (document.getElementById(`${prefix}-ubt-${casoId}`)?.value || '').trim();
+            const secEl = document.getElementById(`${prefix}-sector-${casoId}`);
+            if (!ubt || ubt.length < 3 || !secEl || secEl.value.trim()) return;
+            try {
+                const res = await fetch(`/api/buscar_postes?q=${encodeURIComponent(ubt)}`);
+                const data = await res.json();
+                if (data && data.length > 0) {
+                    const exact = data.find(x => (x.ubt || '').toUpperCase() === ubt.toUpperCase()) || data[0];
+                    const dir = formatearDireccionPadron(exact.sector, exact.calle);
+                    if (dir && !secEl.value.trim()) {
+                        secEl.value = dir;
+                        syncTxPlantilla(casoId, tipo);
+                    }
+                }
+            } catch(e) {}
+        }
+
+        function seleccionarPadronItem(casoId, cacheKey, idx) {
+            const list = (window._padronResults && window._padronResults[cacheKey]) || [];
+            const item = list[idx];
+            if (!item) return;
+            seleccionarPosteMedidor(casoId, item.ubt || '', item.medidor || '', item.sector || '', item.calle || '');
+        }
+
+        function seleccionarPosteMedidor(casoId, ubt, medidor, sector = '', calle = '') {
             const pEl = document.getElementById(`case-poste-${casoId}`);
             const mEl = document.getElementById(`case-medidor-${casoId}`);
             if (pEl && ubt) pEl.value = ubt;
             if (mEl && medidor) mEl.value = medidor;
+
+            const dirPadron = formatearDireccionPadron(sector, calle);
 
             if (ubt) {
                 const txiUbt = document.getElementById(`txi-ubt-${casoId}`);
                 const txsUbt = document.getElementById(`txs-ubt-${casoId}`);
                 if (txiUbt) txiUbt.value = ubt;
                 if (txsUbt) txsUbt.value = ubt;
-                const est = document.getElementById(`case-status-${casoId}`)?.value || '';
-                if (est === 'TX INSPECCIONADO') syncTxPlantilla(casoId, 'INSP');
-                else if (est === 'TX SIN INSPECCION') syncTxPlantilla(casoId, 'SIN');
+            }
+            if (dirPadron) {
+                const txiSec = document.getElementById(`txi-sector-${casoId}`);
+                const txsSec = document.getElementById(`txs-sector-${casoId}`);
+                if (txiSec) txiSec.value = dirPadron;
+                if (txsSec) txsSec.value = dirPadron;
             }
 
-            const dropP = document.getElementById(`dropdown-poste-${casoId}`);
-            const dropM = document.getElementById(`dropdown-medidor-${casoId}`);
-            if (dropP) { dropP.innerHTML = ''; dropP.classList.add('hidden'); }
-            if (dropM) { dropM.innerHTML = ''; dropM.classList.add('hidden'); }
+            const est = document.getElementById(`case-status-${casoId}`)?.value || '';
+            if (est === 'TX INSPECCIONADO') syncTxPlantilla(casoId, 'INSP');
+            else if (est === 'TX SIN INSPECCION') syncTxPlantilla(casoId, 'SIN');
+
+            ['poste', 'medidor', 'txi-ubt', 'txi-sector', 'txs-ubt', 'txs-sector'].forEach(k => {
+                const d = document.getElementById(`dropdown-${k}-${casoId}`);
+                if (d) { d.innerHTML = ''; d.classList.add('hidden'); }
+            });
         }
 
         // Cerrar dropdowns si se hace clic fuera
         document.addEventListener('click', (e) => {
-            if (!e.target.closest('[id^="dropdown-"]') && !e.target.closest('[id^="case-poste-"]') && !e.target.closest('[id^="case-medidor-"]')) {
-                document.querySelectorAll('[id^="dropdown-poste-"], [id^="dropdown-medidor-"]').forEach(el => {
+            if (!e.target.closest('[id^="dropdown-"]') && !e.target.closest('[id^="case-poste-"]') && !e.target.closest('[id^="case-medidor-"]') && !e.target.closest('[id^="txi-ubt-"]') && !e.target.closest('[id^="txi-sector-"]') && !e.target.closest('[id^="txs-ubt-"]') && !e.target.closest('[id^="txs-sector-"]')) {
+                document.querySelectorAll('[id^="dropdown-poste-"], [id^="dropdown-medidor-"], [id^="dropdown-txi-"], [id^="dropdown-txs-"]').forEach(el => {
                     el.classList.add('hidden');
                 });
             }
