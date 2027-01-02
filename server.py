@@ -864,9 +864,10 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
             conn.close()
             self.send_json({"pendientes": p, "aprobados": aprob, "despachados": desp, "total": tot})
 
-        # Buscar postes o medidores predictivos en el padrón
+        # Buscar postes, medidores o sectores predictivos en el padrón
         elif path == "/api/buscar_postes":
             q = (query.get("q", [""])[0] or "").strip().upper()
+            modo = (query.get("modo", [""])[0] or "").strip().lower()
             if len(q) < 3:
                 conn.close()
                 self.send_json([])
@@ -878,13 +879,33 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                 return
             try:
                 pcur = pconn.cursor()
-                if q[0].isdigit():
+                if modo == "sector":
+                    palabras = [p for p in re.split(r"[\s,]+", q) if len(p) >= 2][:4]
+                    if not palabras:
+                        res = []
+                    else:
+                        where_parts = ["(UPPER(COALESCE(sector,'')) LIKE ? OR UPPER(COALESCE(calle,'')) LIKE ?)" for _ in palabras]
+                        params = []
+                        for p in palabras:
+                            like_p = f"%{p}%"
+                            params.extend([like_p, like_p])
+                        sql = f"""
+                            SELECT DISTINCT ubt, medidor, suscriptor, sector, calle, cuenta
+                            FROM padron_postes
+                            WHERE {' AND '.join(where_parts)}
+                            GROUP BY ubt, sector, calle
+                            LIMIT 15
+                        """
+                        pcur.execute(sql, params)
+                        res = [dict(r) for r in pcur.fetchall()]
+                elif q[0].isdigit():
                     pcur.execute("""
                         SELECT DISTINCT ubt, medidor, suscriptor, sector, calle, cuenta
                         FROM padron_postes
                         WHERE medidor LIKE ?
                         LIMIT 15
                     """, (f"{q}%",))
+                    res = [dict(r) for r in pcur.fetchall()]
                 else:
                     pcur.execute("""
                         SELECT DISTINCT ubt, medidor, suscriptor, sector, calle, cuenta
@@ -892,7 +913,7 @@ class SituationalRoomHandler(http.server.SimpleHTTPRequestHandler):
                         WHERE ubt LIKE ?
                         LIMIT 15
                     """, (f"{q}%",))
-                res = [dict(r) for r in pcur.fetchall()]
+                    res = [dict(r) for r in pcur.fetchall()]
                 pconn.close()
             except Exception as e:
                 res = []
